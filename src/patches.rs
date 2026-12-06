@@ -97,8 +97,7 @@ const MENU_CAVE: usize = 0x5F40B00;
 const SIDEBAR_ID: (u32, u32) = (0x10, 0x7b);
 static MENU_STATE: [std::sync::atomic::AtomicUsize; 4] = [const { std::sync::atomic::AtomicUsize::new(0) }; 4];
 
-fn menu_cave(w: u32, h: u32, state: usize) -> Vec<u8> {
-    let s = ui_scale(w, h);
+fn menu_cave(w: u32, h: u32, s: f64, state: usize) -> Vec<u8> {
     let (cw, ch) = ((w as f64 * s).round() as u32, (h as f64 * s).round() as u32);
     let mut c = Vec::new();
     let mut fix: Vec<(usize, &str)> = vec![]; // rel32 slots to patch once the labels are known
@@ -403,7 +402,9 @@ fn lighting(o: &Options, native: bool, hook: u64) -> Vec<Patch> {
 /// the HUD stubs (None = no HUD scaling).
 fn memory_only(o: &Options, hud_at: Option<usize>, pages_at: Option<usize>) -> Vec<Patch> {
     let Some((rx, ry)) = o.res else { return vec![] };
-    let menu = ui_scale(rx, ry) > 1.001;
+    // The submenus are laid out at the HUD's factor (hud_k: 4K proportions, then hud_scale), not at 4K's: with hud_scale 1.2
+    // the pause map's cursor ring and blips took the 4K layout while the rest of its UI took the scaled one.
+    let menu_k = hud_k(o).filter(|k| *k > 1.001);
     let mut p = vec![];
     if let Some(at) = pages_at {
         // Page pool, 64 KB pages (+0x1d488b1 `mov esi, 0x2c60`: 710 MB Series X), checked at +0x2473e83 (int3 when the
@@ -434,8 +435,8 @@ fn memory_only(o: &Options, hud_at: Option<usize>, pages_at: Option<usize>) -> V
         p.extend(loading_art());
     }
     let mut entry = None;
-    if menu {
-        let cave = menu_cave(rx, ry, MENU_STATE.as_ptr() as usize);
+    if let Some(k) = menu_k {
+        let cave = menu_cave(rx, ry, k, MENU_STATE.as_ptr() as usize);
         p.push((MENU_CAVE, vec![0; cave.len()], cave));
         entry = Some(MENU_CAVE);
     }
@@ -1066,9 +1067,16 @@ mod tests {
 
     #[test]
     fn menu_cave_dump() {
-        let c = super::menu_cave(3440, 1440, 0x1122334455667788);
+        let c = super::menu_cave(3440, 1440, 1.5, 0x1122334455667788);
         std::fs::write(std::env::temp_dir().join("menu_cave.bin"), &c).unwrap();
         assert_eq!(&c[c.len() - 11..c.len() - 5], &super::hex("56574883ec68")[..]);
+    }
+
+    #[test]
+    fn menu_cave_scale_follows_the_hud_factor() {
+        let has = |c: &[u8], k: f32| c.windows(4).any(|w| w == k.to_le_bytes());
+        let (a, b) = (super::menu_cave(3440, 1440, 1.5, 1), super::menu_cave(3440, 1440, 1.25, 1));
+        assert!(has(&a, 1.5) && !has(&a, 1.25) && has(&b, 1.25) && !has(&b, 1.5));
     }
 
     #[test]
