@@ -104,7 +104,7 @@ A drop-in `dxgi.dll` that brings ultrawide and any-resolution support to GTA VI 
 | [louketa/paulistalow](https://github.com/louketa/paulistalow) | 5120x1440 | Windows | RTX 5090 |
 | [CNF / larp](https://radicle.network/nodes/iris.radicle.network/rad:z2tadPKSM3uTodtWFW6Fxwco7aksS) | 3440x1440; DLL Loader; world, pause menu, map with panning, `hud_scale` and `fov_scale` | Arch (Proton) | RTX 3060 |
 | [lobomfz/pengvin](https://github.com/lobomfz/pengvin) (private for now) | 3440x1440; DLL Loader; patches applied (128), in-game checks still to do | Arch (Proton) | RTX 3060 |
-| [ProjectLeonida/mandy](https://github.com/ProjectLeonida/mandy) (Leonida) | not verified yet | | |
+| [ProjectLeonida/mandy](https://github.com/ProjectLeonida/mandy) (Leonida) | 3440x1440; DLL Loader; world, pause menu, map with panning, `hud_scale` and `fov_scale` (see *Forks with their own launcher*) | Arch (Proton) | RTX 3060 |
 
 ## Install
 
@@ -141,6 +141,17 @@ Use this for a single-mod installation without the loader. The manual proxy must
    ```
    Their usual `dxgi=n` is sufficient; no `winmm` override is used by a manual install. For other Proton forks, append `dxgi=n,b` to their existing overrides without removing entries such as `d3d12,d3d12core=n`. The mod warns at startup if Wine loaded its builtin `d3d12.dll` instead of vkd3d-proton. **Windows:** no override is needed.
 3. Start the game. It runs at your monitor's resolution, and `uw-options.ini` is created next to `dxgi.dll`. Edit it and restart to change anything.
+
+### Forks with their own launcher
+
+The loader and the DLL go next to the fork's own executable in every case; what differs is how each fork is started.
+
+- **CNF (larp):** the executable is `larp.exe` (`target/x86_64-pc-windows-msvc/release/` after `./build.sh`). Put `winmm.dll` and `DLL_Loader/` beside it and start it through CNF's launcher, which keeps its own `d3d12`/`dxgi` overrides and adds yours:
+  ```sh
+  GAME_DIR=/path/to/game WINEDLLOVERRIDES='winmm=n,b' LARP_EXE=/path/to/larp.exe ./launch-linux.sh
+  ```
+- **Mandy (Leonida):** the executable is `leonida.exe` (`d3d12/target/x86_64-pc-windows-msvc/release/`). It imports `dxgi.dll`, and Wine's built-in one often cannot load on Linux (`libvkd3d-*` not found), so also copy Proton's DXVK `dxgi.dll` (`<Proton>/files/lib/wine/dxvk/x86_64-windows/dxgi.dll`) beside `leonida.exe` and use `WINEDLLOVERRIDES='d3d12,d3d12core=n;dxgi=n,b;winmm=n,b;mmdevapi=b;winemenubuilder.exe=d'`. Start it as `wine leonida.exe run <game>/game_scarlett_master.exe --execute --console series-x` with its `LEONIDA_*` settings. On Windows nothing extra is needed.
+- **PengVIn:** pass the overrides to its `run.sh` like the xmem-family forks: `./run.sh play 'WINEDLLOVERRIDES=mmdevapi=b;d3dcompiler_47=n,b;winmm=n,b;winemenubuilder.exe=d'`. Its first start precompiles the shaders (a long wait), and the game needs a lot of free RAM.
 
 To uninstall a manual install, delete `dxgi.dll` and `uw-options.ini`. For a loader install, disable `VI-Ultrawide.dll` in `DLL_Loader/config.ini`, or remove it from `DLL_Loader/dlls/`; remove `winmm.dll` only if you do not use other loaded mods.
 
