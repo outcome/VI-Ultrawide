@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- `loading_art` (#6): on screens wider than 16:9 the loading screen artwork is no longer zoomed in. The loading screens are Scaleform movies set to NoBorder, which zooms the 16:9 stage until it covers the screen; the mod now shows them as ShowAll (the whole picture, centred) and clips each to its 16:9 stage, since their layers reach past it, so the sides are black bars. `loading_art = fill` keeps the game's zoom.
+
 ## v0.1.6
 
 ### Fixed

@@ -152,6 +152,7 @@ To uninstall a manual install, delete `dxgi.dll` and `uw-options.ini`. For a loa
 | `stretch_to_fit` | `true` / `false` | stretch the game window to fill the monitor (even if that distorts the aspect ratio), whether smaller or larger than the screen |
 | `fov_scale` | 0.5 - 2 | camera FOV multiplier |
 | `hud_scale` | 0.8 - 2 | HUD and menu size: empty or `1` = 4K proportions, `0.8` = 20% smaller, `2` = twice as large |
+| `loading_art` | `fit` (default) / `fill` | loading screen artwork on screens that are not 16:9: `fit` shows the whole picture with black bars at the sides, `fill` zooms it to fill the screen as the game does (top and bottom cut off) |
 | `disable_upscaling` | `full` / `game` / `off` (default) | `full` disables all game and VIctory upscaling (FSR, DLSS, including a fork's FSR 4 renderer patch; leaves external mods alone), `game` only the game's own built-in upscaling: sharper, heavier on the GPU. Old `disable_fsr = true` migrates automatically |
 | `ignore_gamever` | `true` / `false` (default) | `true` also patches a game version the mod was not made for (every changed byte is still checked first; nothing is patched if they differ) |
 

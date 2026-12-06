@@ -8,7 +8,7 @@ const HEADER: &str = "// GTA VI ultrawide options for VIctory. Edit, save, then 
 ";
 
 /// (first key, text): one block per option, so an older file can be topped up with the ones it lacks.
-const BLOCKS: [(&str, &str); 9] = [
+const BLOCKS: [(&str, &str); 10] = [
     ("auto_res", "
 // Automatic resolution: true = while res_x and res_y below are empty, use the monitor's own resolution (the HUD
 // and menus scale to it). false or empty = off (the game keeps its own resolution).
@@ -42,6 +42,11 @@ fov_scale =
 // HUD and menu size. Empty or 1 = 4K proportions (the UI laid out as if the screen were 2160 tall, which is what
 // it is designed for), 0.8 = 20% smaller, 2 = twice as large (0.8 - 2). Needs a resolution (auto_res or res_x/res_y).
 hud_scale =
+"),
+    ("loading_art", "
+// Loading screen artwork on screens that are not 16:9. fit = the whole picture with black bars at the sides,
+// fill = the game's own way (zoomed to fill the screen, top and bottom cut off). Empty = fit.
+loading_art = fit
 "),
     ("disable_upscaling", "
 // Turn off upscaling so the game renders at full native resolution (sharper, heavier on the GPU):
@@ -147,6 +152,8 @@ pub struct Options {
     pub disable_upscaling: DisableUpscaling,
     pub ignore_gamever: bool,
     pub borderless: Borderless,
+    /// Loading screen art zoomed to fill the screen (the game's own way) instead of fitted with bars.
+    pub loading_fill: bool,
 }
 
 /// `key = value` lines; `//`, `;` and `#` start a comment. Unknown keys are ignored.
@@ -237,7 +244,16 @@ fn parse(text: &str) -> Options {
         Some("game") => DisableUpscaling::Game,
         _ => DisableUpscaling::Off,
     };
-    Options { res, auto_res, fov, hud_scale, disable_upscaling, ignore_gamever, borderless }
+    let loading_fill = match value(text, "loading_art").map(|v| v.to_ascii_lowercase()) {
+        None => false,
+        Some(v) if v == "fit" => false,
+        Some(v) if v == "fill" => true,
+        Some(v) => {
+            eprintln!("uw: loading_art = {v} is not fit or fill; fit used");
+            false
+        }
+    };
+    Options { res, auto_res, fov, hud_scale, disable_upscaling, ignore_gamever, borderless, loading_fill }
 }
 
 #[cfg(test)]

@@ -341,8 +341,49 @@ fn fit_cave() -> Vec<u8> {
         .b("c5fa5f8198000000c5fa118198000000") // design.w = max(xmm0, design.w)
         .l("out").b("e9").to(DESIGN_GETTER);
     a.resolve();
-    assert!(a.c.len() <= MENU_CAVE - FIT_CAVE);
+    assert!(a.c.len() <= SHOWALL_CAVE - FIT_CAVE);
     a.c
+}
+
+/// Loading screen art: Scaleform movies of the loading screens (2560x1440 stage) are set to NoBorder (scale mode 3),
+/// which zooms the stage until it covers the viewport, so on a wider screen the top and bottom of the art are cut off.
+/// Where MovieImpl's view update reads the scale mode (+0x13cc16f `mov eax, [rsi+0xf0]`, the jump table over 0..3
+/// next), NoBorder is taken as ShowAll (1): the whole stage, centred. Their layers reach past the stage (made to be
+/// cropped), so at the update's entry (+0x13cc090, rcx the movie) such a movie also gets a scissor rect of the 16:9
+/// stage (viewport at +0xa8: left, top, width, height at +0xb0..+0xbc, scissor +0xc0..+0xcc, flags +0xd0, 4 = use
+/// scissor). SetViewport hands the game's viewport (no scissor) back each time it changes, and the update clips it
+/// again. Only the loading screens were seen using NoBorder (every other movie is NoScale, laid out by the game).
+const VIEW_UPDATE: usize = 0x13CC090;
+const VIEW_ENTRY: &str = "565755534881ecc8000000";
+const SCALE_MODE_READ: usize = 0x13CC16F;
+const SHOWALL_CAVE: usize = FIT_CAVE + 0x6E; // right after FIT_CAVE's code (0x6e bytes), up to MENU_CAVE
+
+fn showall_cave() -> (Vec<u8>, usize) {
+    let mut a = Asm { at: SHOWALL_CAVE, c: vec![], labels: vec![], fix: vec![] };
+    a.b("83b9f000000003").j("0f85", "out") // cmp dword [rcx+0xf0], 3 (NoBorder); jne out
+        .b("8b81bc000000").b("6bc010").b("99").b("41b809000000").b("41f7f8") // eax = height * 16 / 9: the stage's width
+        .b("448b89b8000000").b("4439c8").j("0f8d", "out") // r9d = width; cmp eax, r9d; jge out (not wider than 16:9)
+        .b("4129c1").b("41d1f9").b("440389b0000000") // r9d = left + (width - eax) / 2
+        .b("448989c0000000").b("448b91b4000000").b("448991c4000000") // scissor left; scissor top = top
+        .b("8981c8000000").b("448b91bc000000").b("448991cc000000") // scissor width = eax; scissor height = height
+        .b("8389d000000004") // or dword [rcx+0xd0], 4: use the scissor rect
+        .l("out").b(VIEW_ENTRY).b("e9").to(VIEW_UPDATE + VIEW_ENTRY.len() / 2);
+    let mode_at = a.c.len();
+    a.b("8b86f0000000") // mov eax, [rsi+0xf0]: the movie's scale mode
+        .b("83f803").b("7505").b("b801000000") // cmp eax, 3 (NoBorder); jne +5; mov eax, 1 (ShowAll)
+        .b("e9").to(SCALE_MODE_READ + 6);
+    a.resolve();
+    (a.c, mode_at)
+}
+
+fn loading_art() -> Vec<Patch> {
+    let (cave, mode_at) = showall_cave();
+    let jmp = |from: usize, to: usize, len: usize| { let mut j = vec![0xe9]; j.extend(rel(to, from + 5)); j.resize(len, 0x90); j };
+    vec![
+        (SHOWALL_CAVE, vec![0; cave.len()], cave),
+        (VIEW_UPDATE, hex(VIEW_ENTRY), jmp(VIEW_UPDATE, SHOWALL_CAVE, VIEW_ENTRY.len() / 2)),
+        (SCALE_MODE_READ, hex("8b86f0000000"), jmp(SCALE_MODE_READ, SHOWALL_CAVE + mode_at, 6)),
+    ]
 }
 
 /// Lighting past 4096 render px (tiles.rs), only for a render that wide: the game's D3D12XboxCreateDevice thunk jumps
@@ -389,6 +430,9 @@ fn memory_only(o: &Options, hud_at: Option<usize>, pages_at: Option<usize>) -> V
     p.push((FIT_CAVE, vec![0; cave.len()], cave));
     let call = |to: usize| [vec![0xe8], rel(to, FIT_HOOK + 5).to_vec()].concat();
     p.push((FIT_HOOK, call(DESIGN_GETTER), call(FIT_CAVE)));
+    if !o.loading_fill {
+        p.extend(loading_art());
+    }
     let mut entry = None;
     if menu {
         let cave = menu_cave(rx, ry, MENU_STATE.as_ptr() as usize);
@@ -1048,6 +1092,18 @@ mod tests {
     }
 
     #[test]
+    fn loading_art_is_fitted_unless_fill() {
+        let (c, _) = super::showall_cave();
+        std::fs::write(std::env::temp_dir().join("showall_cave.bin"), &c).unwrap();
+        assert!(super::SHOWALL_CAVE + c.len() <= super::MENU_CAVE);
+        assert!(super::FIT_CAVE + super::fit_cave().len() <= super::SHOWALL_CAVE);
+        let o = |fill| crate::options::Options { res: Some((3440, 1440)), loading_fill: fill, ..Default::default() };
+        let hooked = |p: Vec<super::Patch>| p.iter().any(|x| x.0 == super::SCALE_MODE_READ && x.1 == super::hex("8b86f0000000"));
+        assert!(hooked(super::memory_only(&o(false), None, None)));
+        assert!(!hooked(super::memory_only(&o(true), None, None)));
+    }
+
+    #[test]
     fn hud_stubs_dump() {
         let at = 0xB100000;
         let (c, p) = super::hud_stubs(3440, 1440, 1.5, at);
@@ -1152,3 +1208,4 @@ mod pool_tests {
         assert_eq!(pool_after("b800002005b900000004").unwrap()[6..], 0x4000000u32.to_le_bytes());
     }
 }
+
