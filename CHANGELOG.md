@@ -1,9 +1,12 @@
 # Changelog
 
-## Unreleased
+## v0.1.7
+
+### Fixed
+- The pause map's cursor ring and blips were shifted off their markers whenever `hud_scale` was set (v0.1.6 with `hud_scale = 1.2`, for example). The pause submenus were scaled with the 4K factor while the rest of the UI used the HUD's factor; they follow `hud_scale` now. Default settings are unchanged.
 
 ### Added
-- `loading_art` (#6): on screens wider than 16:9 the loading screen artwork is no longer zoomed in. The loading screens are Scaleform movies set to NoBorder, which zooms the 16:9 stage until it covers the screen; the mod now shows them as ShowAll (the whole picture, centred) and clips each to its 16:9 stage, since their layers reach past it, so the sides are black bars. `loading_art = fill` keeps the game's zoom.
+- `loading_art` (#6, thanks to exacting-hook, #7): on screens wider than 16:9 the loading screen artwork is no longer zoomed in. The loading screens are Scaleform movies set to NoBorder, which zooms the 16:9 stage until it covers the screen; the mod now shows them as ShowAll (the whole picture, centred) and clips each to its 16:9 stage, since their layers reach past it, so the sides are black bars. `loading_art = fill` keeps the game's zoom.
 
 ## v0.1.6
 
