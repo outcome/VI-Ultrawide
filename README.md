@@ -102,6 +102,9 @@ A drop-in `dxgi.dll` that brings ultrawide and any-resolution support to GTA VI 
 | [dfmbrollins/victory-linux-nvidia](https://github.com/dfmbrollins/victory-linux-nvidia) | 3440x1440; DLL Loader | Arch | RTX 3060 |
 | [kroeeee-eeee/VIctory-Linux-Proton-Wine-7900XT-XTX](https://github.com/kroeeee-eeee/VIctory-Linux-Proton-Wine-7900XT-XTX) | 3440x1440 | CachyOS | 7900XTX |
 | [louketa/paulistalow](https://github.com/louketa/paulistalow) | 5120x1440 | Windows | RTX 5090 |
+| [CNF / larp](https://radicle.network/nodes/iris.radicle.network/rad:z2tadPKSM3uTodtWFW6Fxwco7aksS) | 3440x1440; DLL Loader; world, pause menu, map with panning, `hud_scale` and `fov_scale` | Arch (Proton) | RTX 3060 |
+| [lobomfz/pengvin](https://github.com/lobomfz/pengvin) (private for now) | 3440x1440; DLL Loader; patches applied (128), in-game checks still to do | Arch (Proton) | RTX 3060 |
+| [ProjectLeonida/mandy](https://github.com/ProjectLeonida/mandy) (Leonida) | not verified yet | | |
 
 ## Install
 

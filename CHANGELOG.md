@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased (v0.2.0)
+
+### Added
+- Support for more forks: CNF (larp), PengVIn (`lobomfz/pengvin`) and Mandy (Leonida). CNF and PengVIn load the DLL through VI-DLL-Loader like the VIctory forks and are patched (128 patches) with no code change; CNF is checked in game at 3440x1440, PengVIn only as far as loading and patching, and Mandy is not verified yet. See the README table.
+
 ## v0.1.7
 
 ### Fixed
