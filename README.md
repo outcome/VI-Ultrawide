@@ -92,21 +92,6 @@ A drop-in `dxgi.dll` that brings ultrawide and any-resolution support to GTA VI 
 - **Native rendering**: optionally turn off upscaling for a sharper picture — the game's built-in upscaler alone, or all game and VIctory upscaling including a fork's FSR 4 patch (`disable_upscaling`).
 - **Borderless fullscreen**: fitted to the monitor with black bars, or stretched (`borderless_fullscreen`, `scale_to_fit`, `stretch_to_fit`).
 
-## Tested on
-
-| Fork | Result | OS | Hardware |
-|---|---|---|---|
-| [bonaza/breakwater-victory-7900xtx](https://git.disroot.org/bonaza/breakwater-victory-7900xtx) | 3440x1440, 3840x1080, 5120x1440, 7680x1080, 7680x4320 | Arch | 7900XTX |
-| [lobomfz/VIctory-xmem](https://github.com/lobomfz/VIctory-xmem) | 3440x1440, 5120x1440; DLL Loader and manual install | Arch | 7900XTX |
-| [Tim-van-Oudheusden/VIctory-xmem-RDNA3](https://github.com/Tim-van-Oudheusden/VIctory-xmem-RDNA3) | 3440x1440; DLL Loader | Arch | 7900XTX |
-| [dfmbrollins/victory-linux-nvidia](https://github.com/dfmbrollins/victory-linux-nvidia) | 3440x1440; DLL Loader | Arch | RTX 3060 |
-| [kroeeee-eeee/VIctory-Linux-Proton-Wine-7900XT-XTX](https://github.com/kroeeee-eeee/VIctory-Linux-Proton-Wine-7900XT-XTX) | 3440x1440 | CachyOS | 7900XTX |
-| [louketa/paulistalow](https://github.com/louketa/paulistalow) | 5120x1440 | Windows | RTX 5090 |
-| [CNF / larp](https://radicle.network/nodes/iris.radicle.network/rad:z2tadPKSM3uTodtWFW6Fxwco7aksS) | 3440x1440, 1920x810 (Series X & S); DLL Loader; world, pause menu, map with panning, `hud_scale` and `fov_scale` | Arch (Proton) | RTX 3060 |
-| [lobomfz/pengvin](https://github.com/lobomfz/pengvin) (private for now), `fast` branch | 3440x1440; DLL Loader; world, pause menu, map with panning | Arch (Proton) | RX 7900 XTX |
-| [gamingwithhomie's larp fork](https://github.com/gamingwithhomie) | 3440x1440; DLL Loader; patched (128), world, pause menu, map | Arch (Proton) | RTX 3060 |
-| [ProjectLeonida/mandy](https://github.com/ProjectLeonida/mandy) (Leonida) | 3440x1440; DLL Loader; world, pause menu, map with panning, `hud_scale` and `fov_scale` | Arch (Proton) | RTX 3060 |
-
 ## Install
 
 The DLLs go next to the fork executable you actually launch, **not** in the GTA VI game folder.
@@ -145,7 +130,6 @@ Use [VI-DLL-Loader](https://github.com/outcome/VI-DLL-Loader) when you want to e
   ```sh
   ./run.sh play 'WINEDLLOVERRIDES=mmdevapi=b;d3dcompiler_47=n,b;winmm=n,b;winemenubuilder.exe=d'
   ```
-  *(Note: PengVIn's first start precompiles shaders and takes a while. Tested on the `fast` branch on AMD; the NVIDIA `kowalski-work` branch crashes by itself with or without this mod — [lobomfz/PengVIn#882](https://github.com/lobomfz/PengVIn/issues/882).)*
 
 </blockquote>
 </details>
@@ -287,6 +271,22 @@ Old ini files gain the new options automatically on the next start; your values 
 - Toggleable black bars
 - Fix the stretched title cards and intro cutscene on ultrawide
 - Test on more forks and on Windows
+
+## Tested on
+
+Resolutions are as tested; "DLL Loader" means installed through the loader.
+
+| Fork | Result | OS | Hardware |
+|---|---|---|---|
+| [bonaza/breakwater-victory-7900xtx](https://git.disroot.org/bonaza/breakwater-victory-7900xtx) | 3440x1440, 3840x1080, 5120x1440, 7680x1080, 7680x4320 | Arch | 7900XTX |
+| [lobomfz/VIctory-xmem](https://github.com/lobomfz/VIctory-xmem) | 3440x1440, 5120x1440; DLL Loader and manual install | Arch | 7900XTX |
+| [Tim-van-Oudheusden/VIctory-xmem-RDNA3](https://github.com/Tim-van-Oudheusden/VIctory-xmem-RDNA3) | 3440x1440; DLL Loader | Arch | 7900XTX |
+| [dfmbrollins/victory-linux-nvidia](https://github.com/dfmbrollins/victory-linux-nvidia) | 3440x1440; DLL Loader | Arch | RTX 3060 |
+| [kroeeee-eeee/VIctory-Linux-Proton-Wine-7900XT-XTX](https://github.com/kroeeee-eeee/VIctory-Linux-Proton-Wine-7900XT-XTX) | 3440x1440 | CachyOS | 7900XTX |
+| [louketa/paulistalow](https://github.com/louketa/paulistalow) | 5120x1440 | Windows | RTX 5090 |
+| [CNF / larp](https://radicle.network/nodes/iris.radicle.network/rad:z2tadPKSM3uTodtWFW6Fxwco7aksS) | 3440x1440, 1920x810 (Series X & S); DLL Loader; world, pause menu, map with panning, `hud_scale` and `fov_scale` | Arch (Proton) | RTX 3060 |
+| [lobomfz/pengvin](https://github.com/lobomfz/pengvin) (`fast` branch) | 3440x1440; DLL Loader; world, pause menu, map with panning | Arch (Proton) | RX 7900 XTX |
+| [ProjectLeonida/mandy](https://github.com/ProjectLeonida/mandy) (Leonida) | 3440x1440; DLL Loader; world, pause menu, map with panning, `hud_scale` and `fov_scale` | Arch (Proton) | RTX 3060 |
 
 ## Feedback
 
