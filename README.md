@@ -145,10 +145,6 @@ Use [VI-DLL-Loader](https://github.com/outcome/VI-DLL-Loader) when you want to e
   ```sh
   GAME_DIR=/path/to/game WINEDLLOVERRIDES='winmm=n,b' LARP_EXE=/path/to/larp.exe ./launch-linux.sh
   ```
-- **Linux/Proton (gamingwithhomie's larp fork):** same DLL layout beside `larp.exe`. Its launcher refuses a cache inside the source tree, so run `larp.exe` directly under Proton with `LARP_SHADER_REPLACE` pointing at the built `target/shader-replace` folder and:
-  ```sh
-  WINEDLLOVERRIDES='d3d12,d3d12core=n;dxgi=n,b;d3dcompiler_47=n,b;mmdevapi=b;winmm=n,b;winemenubuilder.exe=d'
-  ```
 
 </blockquote>
 </details>
