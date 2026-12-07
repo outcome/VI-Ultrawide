@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.1.9
+
+### Fixed
+- On the Xbox Series S profile in VIctory-xmem (and other forks that do not detour `frame_settings_mgr_apply`), v0.1.8 shifted the pause map icons left by `3840 / ui_width`. The Series S map hook now checks at runtime whether `frame_settings_mgr_apply` (`0x1D70C40`) was detoured (CNF's `ui_layout`), using `3840x2160` on CNF and the scaled UI size on VIctory forks so both align cleanly.
+
 ## v0.1.8
 
 ### Fixed
