@@ -3,7 +3,7 @@
 ## Unreleased (v0.2.0)
 
 ### Added
-- Support for more forks: CNF (larp), PengVIn (`lobomfz/pengvin`) and Mandy (Leonida). CNF and PengVIn load the DLL through VI-DLL-Loader like the VIctory forks and are patched (128 patches) with no code change; CNF and Mandy are checked in game at 3440x1440, PengVIn only as far as loading and patching. See the README table.
+- Support for more forks: CNF (larp), PengVIn (`lobomfz/pengvin`) and Mandy (Leonida). CNF and PengVIn load the DLL through VI-DLL-Loader like the VIctory forks and are patched (128 patches) with no code change; CNF, Mandy, gamingwithhomie's larp fork and PengVIn's `fast` branch are checked in game at 3440x1440 (world, pause menu, map). Known: on PengVIn, menu highlights draw semi-transparent when `hud_scale` and `fov_scale` are set. See the README table and install notes.
 
 ## v0.1.7
 
