@@ -43,14 +43,20 @@ fn hex(s: &str) -> Vec<u8> {
 
 fn ui_cave(w: f64, h: f64) -> Vec<u8> {
     let (a, a2, b, b2) = (f32b(2.0 / 3840.0), f32b(2.0 / w), f32b(-2.0 / 2160.0), f32b(-2.0 / h));
-    let mut c = hex("488d9424c000000031c9");
+    let mut c = Vec::new();
+    // Series S draws its UI (and pause map) into its own UI plane using (2/3840, -2/2160) already mapped to the full
+    // plane; swapping to (2/w, -2/h) blew the 3D map terrain up by 3840/w x 2160/h and pushed it off screen.
+    c.extend(hex("803d"));
+    c.extend(rel(SERIES_S_UI, CAVE + c.len() + 5));
+    c.push(0x00);
+    let j_skip = c.len();
+    c.extend(hex("7500")); // jne done
+    c.extend(hex("488d9424c000000031c9"));
     let lp = c.len();
     c.extend(hex("8b048a3d"));
     c.extend(a);
     c.extend(hex("7509c7048a"));
     c.extend(a2);
-    // The height only where the width, 5 floats earlier in the matrix, is (now) the output's: Series S's pause map
-    // projects 5160x2160, and swapping just its height stretched the terrain K x downward.
     c.extend(hex("eb183d"));
     c.extend(b);
     c.extend(hex("7511817c8aec")); // jne next; cmp dword [rdx+rcx*4-0x14], a2
@@ -59,6 +65,8 @@ fn ui_cave(w: f64, h: f64) -> Vec<u8> {
     c.extend(b2);
     c.extend(hex("ffc183f978"));
     c.extend([0x72, (lp as i64 - (c.len() as i64 + 2)) as u8]);
+    let done = c.len();
+    c[j_skip + 1] = (done - (j_skip + 2)) as u8;
     c.extend(hex("4584ff0f85"));
     c.extend(rel(BACK_COPY, CAVE + c.len() + 4));
     c.push(0xe9);
@@ -533,11 +541,14 @@ fn hud_stubs(w: u32, h: u32, k: f64, at: usize) -> (Vec<u8>, Vec<Patch>) {
     a.b("58c3").l("chk_y").b("58c3");
     // HUD_UPDATE entry: hud/minimap wrappers run the original with this thread's id in a free slot.
     let upd = "5657534883ec30";
-    // Pause map overlays (see pause_map) were given the native size before their movie existed: while the movie
-    // viewport (movie +0xa8, ints) is still the scaled size, flag the viewport for re-apply (+0xcc |= 0x40).
+    // Pause map overlays (see pause_map) were given the target map size ((w, h) on Series X, (3840, 2160) on Series S)
+    // before their movie existed: while the movie viewport (movie +0xa8, ints) is still the scaled size, flag the
+    // viewport for re-apply (+0xcc |= 0x40).
     let (sw, sh) = (r(w as f64 * k), r(h as f64 * k));
-    a.l("upd").b("4c8b91a0000000").b("49bb").c.extend(((w as f32).to_bits() as u64 | ((h as f32).to_bits() as u64) << 32).to_le_bytes());
-    a.b("4d39da").j("0f85", "upd_hash") // mov r10, [rcx+0xa0]; mov r11, (w, h) floats; cmp; jne
+    let pair = |x: u32, y: u32| (x as f32).to_bits() as u64 | ((y as f32).to_bits() as u64) << 32;
+    a.l("upd").b("4c8b91a0000000").b("49bb").c.extend(pair(w, h).to_le_bytes());
+    a.cmp0(SERIES_S_UI).j("0f84", "upd_chk").b("49bb").c.extend(pair(3840, 2160).to_le_bytes());
+    a.l("upd_chk").b("4d39da").j("0f85", "upd_hash") // mov r10, [rcx+0xa0]; cmp r10, r11; jne
         .b("4c8b91c0000000").b("4d85d2").j("0f84", "upd_hash").b("49bb").c.extend((sw as u64 | (sh as u64) << 32).to_le_bytes());
     a.b("4d399aa8000000").j("0f85", "upd_hash").b("8089cc00000040"); // cmp [movie+0xa8], (sw, sh) ints; jne; or byte [rcx+0xcc], 0x40
     a.l("upd_hash").hud_hash(true, "upd_hud", "upd_orig")
@@ -646,14 +657,20 @@ fn pause_map(a: &mut Asm, p: &mut Vec<Patch>, (w, h): (u32, u32), (sw, sh): (u32
         j.resize(bytes.len() / 2, 0x90);
         p.push((site, hex(bytes), j));
     };
-    // The original vinsertps, then xmm0 / xmm6 low pair (sw, sh) -> (w, h). Flags, rax, rcx kept. Not on Series S:
-    // there the whole map is drawn into the UI plane (UI-sized, scaled down with it), so it keeps the UI size.
-    for (site, x, skip) in [(MAP_CAM, 0, "cam_skip"), (MAP_OVERLAYS, 6, "ovl_skip")] {
+    // The original vinsertps, then xmm0 / xmm6 low pair (sw, sh) -> (w, h) on Series X or (3840, 2160) on Series S
+    // (where the UI plane projects through 2/3840, -2/2160). Flags, rax, rcx kept.
+    for (site, x, sx, set, done) in [
+        (MAP_CAM, 0, "cam_s", "cam_set", "cam_done"),
+        (MAP_OVERLAYS, 6, "ovl_s", "ovl_set", "ovl_done"),
+    ] {
         hook(a, site);
-        a.b(site.1).b("9c5051").cmp0(SERIES_S_UI).j("0f85", skip).b(if x == 0 { "c4e1f97ec0" } else { "c4e1f97ef0" }) // pushfq; push rax; push rcx; vmovq rax, xmm
+        a.b(site.1).b("9c5051").b(if x == 0 { "c4e1f97ec0" } else { "c4e1f97ef0" }) // pushfq; push rax; push rcx; vmovq rax, xmm
             .b("48b9").c.extend(pair(sw, sh).to_le_bytes());
-        a.b("4839c8").b("7510").b("48b8").c.extend(pair(w, h).to_le_bytes()); // cmp rax, rcx; jne +16; mov rax, (w, h)
-        a.b(if x == 0 { "c4e3f922c000" } else { "c4e3c922f000" }).l(skip).b("59589d").b("e9").to(site.0 + site.1.len() / 2);
+        a.b("4839c8").j("0f85", done) // cmp rax, rcx; jne done
+            .cmp0(SERIES_S_UI).j("0f85", sx)
+            .b("48b8").c.extend(pair(w, h).to_le_bytes());
+        a.j("e9", set).l(sx).b("48b8").c.extend(pair(3840, 2160).to_le_bytes());
+        a.l(set).b(if x == 0 { "c4e3f922c000" } else { "c4e3c922f000" }).l(done).b("59589d").b("e9").to(site.0 + site.1.len() / 2);
     }
     // Store: UI px -> 16:9-stage px (3840x2160, shown at scale s and offset o). Map renderer and readers: stage px -> camera px.
     hook(a, CURSOR_X);
@@ -661,30 +678,40 @@ fn pause_map(a: &mut Asm, p: &mut Vec<Patch>, (w, h): (u32, u32), (sw, sh): (u32
     hook(a, CURSOR_Y);
     a.b("c5fa104b04").j("c5f25c0d", "map_oy").j("c5f2590d", "map_is").b("e9").to(CURSOR_Y.0 + 5);
     hook(a, CURSOR_DRAW);
-    // Camera px = stage px + offset, times native/UI except on Series S (map in the UI plane: camera px = UI px).
-    a.b("c5fb1006").j("c5f85905", "map_s").j("c5f85805", "map_o").b("9c").cmp0(SERIES_S_UI).j("0f85", "draw_s").j("c5f85905", "map_f")
-        .l("draw_s").b("9d").b("488d542440c5f82902").b("e9").to(CURSOR_DRAW.0 + 13);
-    const READ_S: [&str; 5] = ["rd_s0", "rd_s1", "rd_s2", "rd_s3", "rd_s4"];
+    // Camera px = stage px + offset, times (w/sw, h/sh) on Series X or (3840/sw, 2160/sh) on Series S.
+    a.b("c5fb1006").j("c5f85905", "map_s").j("c5f85805", "map_o").b("9c").cmp0(SERIES_S_UI).j("0f85", "draw_s")
+        .j("c5f85905", "map_f").j("e9", "draw_done")
+        .l("draw_s").j("c5f85905", "map_fs")
+        .l("draw_done").b("9d").b("488d542440c5f82902").b("e9").to(CURSOR_DRAW.0 + 13);
+    const READ_S: [(&str, &str); 5] = [
+        ("rd_s0", "rd_d0"), ("rd_s1", "rd_d1"), ("rd_s2", "rd_d2"), ("rd_s3", "rd_d3"), ("rd_s4", "rd_d4"),
+    ];
     for (i, (site, bytes, x, cam)) in CURSOR_READS.into_iter().enumerate() {
         hook(a, (site, bytes));
         a.b(bytes).j(if x == 0 { "c5f85905" } else { "c5c85935" }, "map_s").j(if x == 0 { "c5f85805" } else { "c5c85835" }, "map_o");
         if cam {
-            a.b("9c").cmp0(SERIES_S_UI).j("0f85", READ_S[i]).j(if x == 0 { "c5f85905" } else { "c5c85935" }, "map_f").l(READ_S[i]).b("9d");
+            let mul = if x == 0 { "c5f85905" } else { "c5c85935" };
+            a.b("9c").cmp0(SERIES_S_UI).j("0f85", READ_S[i].0)
+                .j(mul, "map_f").j("e9", READ_S[i].1)
+                .l(READ_S[i].0).j(mul, "map_fs")
+                .l(READ_S[i].1).b("9d");
         }
         a.b("e9").to(site + 8);
     }
     // The overlay movies are created UI-sized before the map gets its window and the size setter above runs only on a
     // later resize: when MAP_WINDOW (rcx = map) leaves the map with the scaled UI size, its two overlay wrappers
-    // (map+0x198f0 +0x38 / +0x90) still at that size get the native one and their viewport re-applied (+0xcc |= 0x40).
+    // (map+0x198f0 +0x38 / +0x90) still at that size get the target map size and their viewport re-applied (+0xcc |= 0x40).
     hook(a, MAP_WINDOW);
     a.b("53").b("4889cb").b("4883ec20").j("e8", "mw_orig") // push rbx; mov rbx, rcx; sub rsp, 0x20; call original
-        .cmp0(SERIES_S_UI).j("0f85", "mw_done") // Series S: overlays stay UI-sized (see above)
         .b("4c8b93349a0100").b("49bb").c.extend(pair(sw, sh).to_le_bytes()); // mov r10, [rbx+0x19a34]; mov r11, (sw, sh)
-    a.b("4d39da").j("0f85", "mw_done"); // cmp r10, r11; jne done
+    a.b("4d39da").j("0f85", "mw_done") // cmp r10, r11; jne done
+        .b("48ba").c.extend(pair(w, h).to_le_bytes());
+    a.cmp0(SERIES_S_UI).j("0f84", "mw_set").b("48ba").c.extend(pair(3840, 2160).to_le_bytes());
+    a.l("mw_set");
     for (off, next) in [("28990100", "mw_n1"), ("80990100", "mw_done")] {
         a.b("488b8b").b(off).b("4885c9").j("0f84", next) // mov rcx, [rbx+0x198f0+0x38 / 0x90]; test rcx, rcx; jz
-            .b("4c3999a0000000").j("0f85", next).b("48ba").c.extend(pair(w, h).to_le_bytes()); // cmp [rcx+0xa0], r11; jne
-        a.b("488991a0000000").b("488991a8000000").b("8089cc00000040"); // mov [rcx+0xa0], rdx; mov [rcx+0xa8], rdx; or byte [rcx+0xcc], 0x40
+            .b("4c3999a0000000").j("0f85", next) // cmp [rcx+0xa0], r11; jne
+            .b("488991a0000000").b("488991a8000000").b("8089cc00000040"); // mov [rcx+0xa0], rdx; mov [rcx+0xa8], rdx; or byte [rcx+0xcc], 0x40
         if next == "mw_n1" { a.l("mw_n1"); }
     }
     a.l("mw_done").b("4883c4205bc3") // add rsp, 0x20; pop rbx; ret
@@ -697,6 +724,8 @@ fn pause_map(a: &mut Asm, p: &mut Vec<Patch>, (w, h): (u32, u32), (sw, sh): (u32
     a.c.extend([0; 8]);
     a.l("map_f");
     for v in [w as f64 / sw as f64, h as f64 / sh as f64, 1.0, 1.0] { a.c.extend(f32b(v)); }
+    a.l("map_fs");
+    for v in [3840.0 / sw as f64, 2160.0 / sh as f64, 1.0, 1.0] { a.c.extend(f32b(v)); }
     // Below 16:9 (or a UI under 2160 high) the stage is shown smaller than 3840x2160: the cursor ring sat at s x its spot.
     let s = (sw as f64).min(sh as f64 * 16.0 / 9.0) / 3840.0;
     a.l("map_s");
