@@ -2,13 +2,14 @@
 use crate::sys::dll_dir;
 
 const INI_NAME: &str = "uw-options.ini";
+pub const SAFEZONE_VANILLA_MIN: f64 = 0.93;
 const HEADER: &str = "// GTA VI ultrawide options for VIctory. Edit, save, then start the game again.
 // Anything left empty (or missing) is ignored: its effect is simply not applied.
 // This file is created once; updates only add options that are missing, they never change your values.
 ";
 
 /// (first key, text): one block per option, so an older file can be topped up with the ones it lacks.
-const BLOCKS: [(&str, &str); 10] = [
+const BLOCKS: [(&str, &str); 11] = [
     ("auto_res", "
 // Automatic resolution: true = while res_x and res_y below are empty, use the monitor's own resolution (the HUD
 // and menus scale to it). false or empty = off (the game keeps its own resolution).
@@ -42,6 +43,13 @@ fov_scale =
 // HUD and menu size. Empty or 1 = 4K proportions (the UI laid out as if the screen were 2160 tall, which is what
 // it is designed for), 0.8 = 20% smaller, 2 = twice as large (0.8 - 2). Needs a resolution (auto_res or res_x/res_y).
 hud_scale =
+"),
+    ("safezone_min_x", "
+// Safe zone slider minimums (0.1 - 0.93). Lowers the in-game Settings -> Display -> Safe Zone floor from 0.93
+// independently per axis (e.g. safezone_min_x = 0.5 allows centering the HUD to 16:9 on 32:9, 0.25 on 64:9).
+// Leave empty to keep the game's 0.93 floor on that axis.
+safezone_min_x =
+safezone_min_y =
 "),
     ("loading_art", "
 // Loading screen artwork on screens that are not 16:9. fit = the whole picture with black bars at the sides,
@@ -149,6 +157,8 @@ pub struct Options {
     pub auto_res: bool,
     pub fov: Option<f64>,
     pub hud_scale: Option<f64>,
+    pub safezone_min_x: Option<f64>,
+    pub safezone_min_y: Option<f64>,
     pub disable_upscaling: DisableUpscaling,
     pub ignore_gamever: bool,
     pub borderless: Borderless,
@@ -235,6 +245,8 @@ fn parse(text: &str) -> Options {
     let fov = number(text, "fov_scale", 0.5, 2.0).filter(|f| (f - 1.0).abs() > 1e-6);
     // below 0.8 menu panels shrink but their text doesn't (pause labels get cut off)
     let hud_scale = number(text, "hud_scale", 0.8, 2.0);
+    let safezone_min_x = number(text, "safezone_min_x", 0.1, SAFEZONE_VANILLA_MIN).filter(|v| (v - SAFEZONE_VANILLA_MIN).abs() > 1e-6);
+    let safezone_min_y = number(text, "safezone_min_y", 0.1, SAFEZONE_VANILLA_MIN).filter(|v| (v - SAFEZONE_VANILLA_MIN).abs() > 1e-6);
     let (auto_res, ignore_gamever) = (on("auto_res"), on("ignore_gamever"));
     let disable_upscaling = match value(text, if has_key(text, "disable_upscaling") { "disable_upscaling" } else { "disable_fsr" })
         .map(|v| v.to_ascii_lowercase())
@@ -253,7 +265,7 @@ fn parse(text: &str) -> Options {
             false
         }
     };
-    Options { res, auto_res, fov, hud_scale, disable_upscaling, ignore_gamever, borderless, loading_fill }
+    Options { res, auto_res, fov, hud_scale, safezone_min_x, safezone_min_y, disable_upscaling, ignore_gamever, borderless, loading_fill }
 }
 
 #[cfg(test)]
@@ -272,6 +284,7 @@ mod tests {
         assert_eq!(parse("disable_fsr =\n").disable_upscaling, DisableUpscaling::Off);
         assert!(!parse("auto_res =\n").auto_res && !parse("auto_res = false\n").auto_res);
         assert!(!o.ignore_gamever && parse("ignore_gamever = true\n").ignore_gamever);
+        assert!(o.safezone_min_x.is_none() && o.safezone_min_y.is_none());
     }
 
     #[test]
@@ -309,7 +322,8 @@ mod tests {
         let new = top_up(&old.replace("res_x =", "res_x = 3440").replace("res_y =", "res_y = 1440"));
         assert!(missing(Some(&new)).is_empty());
         let (a, r, h) = (new.find("auto_res = true").unwrap(), new.find("// Output resolution").unwrap(), new.find("hud_scale =").unwrap());
-        assert!(new.find("This file is created once").unwrap() < a && a < r && r < h, "{new}");
+        let (sx, sy, la) = (new.find("safezone_min_x =").unwrap(), new.find("safezone_min_y =").unwrap(), new.find("loading_art = fit").unwrap());
+        assert!(new.find("This file is created once").unwrap() < a && a < r && r < h && h < sx && sx < sy && sy < la, "{new}");
         assert!(new.contains("auto_res = true\n\n// Output resolution") && new.contains("res_x = 3440\nres_y = 1440\n"));
         assert_eq!(top_up(&new), new, "nothing to add twice");
     }
@@ -329,5 +343,14 @@ mod tests {
         assert!(parse("res_x = 10\nres_y = 10\n").res.is_none(), "out of range");
         assert!(parse("fov_scale = 1\n").fov.is_none(), "1 is no change");
         assert!(parse("fov_scale = 9\n").fov.is_none(), "out of range");
+        assert_eq!(parse("safezone_min_x = 0.5\n").safezone_min_x, Some(0.5));
+        assert!(parse("safezone_min_x = 0.5\n").safezone_min_y.is_none());
+        assert_eq!(parse("safezone_min_y = 0.7\n").safezone_min_y, Some(0.7));
+        assert!(parse("safezone_min_y = 0.7\n").safezone_min_x.is_none());
+        let both = parse("safezone_min_x = 0.25\nsafezone_min_y = 0.8\n");
+        assert_eq!((both.safezone_min_x, both.safezone_min_y), (Some(0.25), Some(0.8)));
+        assert!(parse("safezone_min_x = 0.93\n").safezone_min_x.is_none(), "0.93 is vanilla");
+        assert!(parse("safezone_min_x = 0.05\n").safezone_min_x.is_none(), "below min");
+        assert!(parse("safezone_min_y = 1.0\n").safezone_min_y.is_none(), "above max");
     }
 }

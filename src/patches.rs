@@ -6,7 +6,7 @@
 use std::ffi::c_void;
 use std::path::PathBuf;
 
-use crate::options::{DisableUpscaling, Options};
+use crate::options::{DisableUpscaling, Options, SAFEZONE_VANILLA_MIN};
 use crate::sys::*;
 use crate::tiles;
 
@@ -142,8 +142,53 @@ fn menu_cave(w: u32, h: u32, s: f64, state: usize) -> Vec<u8> {
     }
     c.extend(hex("56574883ec68e9")); // the replaced entry: push rsi; push rdi; sub rsp, 0x68
     c.extend(rel(SETVP + 6, MENU_CAVE + c.len() + 4));
-    assert!(c.len() <= DEVICE_SLOT - MENU_CAVE, "past the end of the .text page tail");
+    assert!(c.len() <= SAFEZONE_CAVE - MENU_CAVE, "past SAFEZONE_CAVE in .text page tail");
     c
+}
+
+/// Safe zone slider range: widens Settings -> Display -> Safe Zone lower bound from 0.93 independently per axis
+/// while lowering UISafeZoneBox::SetSafeZone's 0.70 clamp (`0x22C2B50`).
+/// At `SAFEZONE_CAVE`: +0x00 [min_x, min_y, 1.0, 1.0] (4 f32), +0x10 clamp_x, +0x14 clamp_y, +0x18 hook stub.
+const SAFEZONE_CAVE: usize = 0x5F40D00;
+const SAFEZONE_VANILLA_CLAMP: f64 = 0.70;
+const SAFEZONE_MIN_DATA: usize = 0x6C591E4; // 0.93f in .data (SafeZone parMember min attribute, unique xref 0x3E37DC8)
+const SAFEZONE_SLIDER_STORE: usize = 0x2398522; // `vmovups [rsi+0x50], xmm0` storing [minX, minY, maxX, maxY]
+const SAFEZONE_CLAMP_X: usize = 0x22C2B57; // `vucomiss xmm1, [0x615A200]` in UISafeZoneBox::SetSafeZone
+const SAFEZONE_CLAMP_Y: usize = 0x22C2B65; // `vucomiss xmm2, [0x615A200]` in UISafeZoneBox::SetSafeZone
+const SAFEZONE_CLAMP_ORIG: usize = 0x615A200; // shared .rdata 0.70f
+
+fn safezone_bounds_cave(min_x: f64, min_y: f64) -> (Vec<u8>, usize, usize, usize) {
+    let mut a = Asm { at: SAFEZONE_CAVE, c: vec![], labels: vec![], fix: vec![] };
+    a.l("bounds");
+    for v in [min_x, min_y, 1.0, 1.0] {
+        a.c.extend(f32b(v));
+    }
+    a.l("clamp_x").c.extend(f32b(min_x.min(SAFEZONE_VANILLA_CLAMP)));
+    a.l("clamp_y").c.extend(f32b(min_y.min(SAFEZONE_VANILLA_CLAMP)));
+    a.l("code")
+        .j("c5f81005", "bounds") // vmovups xmm0, [bounds]
+        .b("c5f8114650") // vmovups [rsi+0x50], xmm0
+        .b("e9").to(SAFEZONE_SLIDER_STORE + 5);
+    a.resolve();
+    assert!(a.c.len() <= DEVICE_SLOT - SAFEZONE_CAVE, "past DEVICE_SLOT in .text page tail");
+    let (clamp_x, clamp_y, code) = (a.rva("clamp_x"), a.rva("clamp_y"), a.rva("code"));
+    (a.c, clamp_x, clamp_y, code)
+}
+
+fn safezone_range(min_x: f64, min_y: f64) -> Vec<Patch> {
+    let (cave, clamp_x, clamp_y, code) = safezone_bounds_cave(min_x, min_y);
+    let mut jmp = vec![0xe9];
+    jmp.extend(rel(code, SAFEZONE_SLIDER_STORE + 5));
+    let clamp = |at: usize, op: &str, to: usize| {
+        (at, [hex(op), rel(SAFEZONE_CLAMP_ORIG, at + 8).to_vec()].concat(), [hex(op), rel(to, at + 8).to_vec()].concat())
+    };
+    vec![
+        (SAFEZONE_CAVE, vec![0; cave.len()], cave),
+        (SAFEZONE_MIN_DATA, f32b(SAFEZONE_VANILLA_MIN).to_vec(), f32b(min_x.min(min_y)).to_vec()),
+        (SAFEZONE_SLIDER_STORE, hex("c5f8114650"), jmp),
+        clamp(SAFEZONE_CLAMP_X, "c5f82e0d", clamp_x),
+        clamp(SAFEZONE_CLAMP_Y, "c5f82e15", clamp_y),
+    ]
 }
 
 /// The settings' output size (+0x204/+0x208, from settings.xml, matched against the mode list) handed to the screen
@@ -396,7 +441,7 @@ fn loading_art() -> Vec<Patch> {
 /// Lighting past 4096 render px (tiles.rs), only for a render that wide: the game's D3D12XboxCreateDevice thunk jumps
 /// through a slot holding the mod's function instead of its import.
 const DEVICE_THUNK: usize = 0x5F3FD80;
-const DEVICE_SLOT: usize = 0x5F40FF0; // zero-filled .text tail, after MENU_CAVE
+const DEVICE_SLOT: usize = 0x5F40FF0; // zero-filled .text tail, after SAFEZONE_CAVE
 
 fn lighting(o: &Options, native: bool, hook: u64) -> Vec<Patch> {
     let Some((rx, _)) = o.res else { return vec![] };
@@ -855,6 +900,11 @@ pub fn patch_list(o: &Options, read: Read) -> Result<Vec<Patch>, Vec<usize>> {
             }
         }
     }
+    if o.safezone_min_x.is_some() || o.safezone_min_y.is_some() {
+        let min_x = o.safezone_min_x.unwrap_or(SAFEZONE_VANILLA_MIN);
+        let min_y = o.safezone_min_y.unwrap_or(SAFEZONE_VANILLA_MIN);
+        p.extend(safezone_range(min_x, min_y));
+    }
     let bad = differing(&p, read);
     if bad.is_empty() { Ok(p) } else { Err(bad) }
 }
@@ -942,7 +992,11 @@ fn version_ok(o: &Options, id: (u32, u32)) -> bool {
 
 /// True when the options ask for any patch at all.
 pub fn wanted(o: &Options) -> bool {
-    o.res.is_some() || o.fov.is_some() || o.disable_upscaling != DisableUpscaling::Off
+    o.res.is_some()
+        || o.fov.is_some()
+        || o.disable_upscaling != DisableUpscaling::Off
+        || o.safezone_min_x.is_some()
+        || o.safezone_min_y.is_some()
 }
 
 /// game_dir from victory.toml (VICTORY_CONFIG, the working directory, or next to this dll).
@@ -1041,6 +1095,11 @@ pub fn memory_patcher(o: Options) {
                     tiles::GAME.store(base, std::sync::atomic::Ordering::Relaxed);
                     if o.disable_upscaling == DisableUpscaling::Full && list.iter().any(|(at, _, _)| *at == 0x007e_9421 || *at == 0x028e_f69a) {
                         eprintln!("uw: disable_upscaling = full: disabled active FSR_4K/upscaler patch in memory");
+                    }
+                    if list.iter().any(|(at, _, _)| *at == SAFEZONE_CAVE) {
+                        let mx = o.safezone_min_x.unwrap_or(SAFEZONE_VANILLA_MIN);
+                        let my = o.safezone_min_y.unwrap_or(SAFEZONE_VANILLA_MIN);
+                        eprintln!("uw: safe zone slider min set to x={mx}, y={my} (vanilla {SAFEZONE_VANILLA_MIN})");
                     }
                     for (at, _, new) in &list {
                         let mut old = 0u32;
@@ -1210,6 +1269,87 @@ mod tests {
         assert_eq!(patches[1], (0x007e_9426, super::hex("909090"), super::hex("0f45c1")));
         assert_eq!(patches[2].0, 0x028e_f69a);
         assert_eq!(super::disable_fsr_4k(&read, false).len(), 4);
+    }
+
+    #[test]
+    fn safezone_range_patches_slider_and_clamps_independently() {
+        assert!(super::patch_list(&crate::options::Options::default(), &|_, _| None).unwrap().is_empty());
+
+        let o = crate::options::Options { safezone_min_x: Some(0.5), ..Default::default() };
+        assert!(super::wanted(&o));
+        assert!(super::memory_only(&o, None, None).is_empty());
+
+        let Err(missing) = super::patch_list(&o, &|_, _| None) else { panic!("expected Err when unmapped") };
+        assert_eq!(missing, vec![
+            super::SAFEZONE_CAVE,
+            super::SAFEZONE_MIN_DATA,
+            super::SAFEZONE_SLIDER_STORE,
+            super::SAFEZONE_CLAMP_X,
+            super::SAFEZONE_CLAMP_Y,
+        ]);
+
+        let read = |rva: usize, n: usize| match rva {
+            super::SAFEZONE_CAVE => Some(vec![0; n]),
+            super::SAFEZONE_MIN_DATA => Some(super::hex("7b146e3f")),
+            super::SAFEZONE_SLIDER_STORE => Some(super::hex("c5f8114650")),
+            super::SAFEZONE_CLAMP_X => Some(super::hex("c5f82e0da176e903")),
+            super::SAFEZONE_CLAMP_Y => Some(super::hex("c5f82e159376e903")),
+            _ => None,
+        };
+        let p = super::patch_list(&o, &read).unwrap();
+        assert_eq!(p.len(), 5);
+        assert_eq!(p[0].0, super::SAFEZONE_CAVE);
+        let cave = &p[0].2;
+        assert!(super::MENU_CAVE + super::menu_cave(3440, 1440, 1.5, 1).len() <= super::SAFEZONE_CAVE);
+        assert!(super::SAFEZONE_CAVE + cave.len() <= super::DEVICE_SLOT);
+        assert_eq!(&cave[0x00..0x04], &0.5f32.to_le_bytes());
+        assert_eq!(&cave[0x04..0x08], &(0.93f32).to_le_bytes());
+        assert_eq!(&cave[0x08..0x0c], &1.0f32.to_le_bytes());
+        assert_eq!(&cave[0x0c..0x10], &1.0f32.to_le_bytes());
+        assert_eq!(&cave[0x10..0x14], &0.5f32.to_le_bytes());
+        assert_eq!(&cave[0x14..0x18], &(0.7f32).to_le_bytes());
+        assert_eq!(&cave[0x18..0x20], &[super::hex("c5f81005"), super::rel(super::SAFEZONE_CAVE, super::SAFEZONE_CAVE + 0x20).to_vec()].concat()[..]);
+        assert_eq!(&cave[0x20..0x25], &super::hex("c5f8114650")[..]);
+        let jmp_disp = i32::from_le_bytes(cave[cave.len() - 4..].try_into().unwrap()) as i64;
+        assert_eq!(jmp_disp, (super::SAFEZONE_SLIDER_STORE + 5) as i64 - (super::SAFEZONE_CAVE + cave.len()) as i64);
+
+        assert_eq!(p[1], (super::SAFEZONE_MIN_DATA, super::hex("7b146e3f"), 0.5f32.to_le_bytes().to_vec()));
+        let mut expected_store_jmp = vec![0xe9];
+        expected_store_jmp.extend(super::rel(super::SAFEZONE_CAVE + 0x18, super::SAFEZONE_SLIDER_STORE + 5));
+        assert_eq!(p[2], (super::SAFEZONE_SLIDER_STORE, super::hex("c5f8114650"), expected_store_jmp));
+        assert_eq!(p[3], (
+            super::SAFEZONE_CLAMP_X,
+            super::hex("c5f82e0da176e903"),
+            [super::hex("c5f82e0d"), super::rel(super::SAFEZONE_CAVE + 0x10, super::SAFEZONE_CLAMP_X + 8).to_vec()].concat(),
+        ));
+        assert_eq!(p[4], (
+            super::SAFEZONE_CLAMP_Y,
+            super::hex("c5f82e159376e903"),
+            [super::hex("c5f82e15"), super::rel(super::SAFEZONE_CAVE + 0x14, super::SAFEZONE_CLAMP_Y + 8).to_vec()].concat(),
+        ));
+
+        let high = crate::options::Options { safezone_min_x: Some(0.85), ..Default::default() };
+        let ph = super::patch_list(&high, &read).unwrap();
+        assert_eq!(ph[1].2, 0.85f32.to_le_bytes().to_vec());
+        assert_eq!(&ph[0].2[0x00..0x08], &[0.85f32.to_le_bytes(), (0.93f32).to_le_bytes()].concat());
+        assert_eq!(&ph[0].2[0x10..0x18], &[(0.7f32).to_le_bytes(), (0.7f32).to_le_bytes()].concat());
+
+        let y_only = crate::options::Options { safezone_min_y: Some(0.6), ..Default::default() };
+        let py = super::patch_list(&y_only, &read).unwrap();
+        assert_eq!(py[1].2, 0.6f32.to_le_bytes().to_vec());
+        assert_eq!(&py[0].2[0x00..0x18], &[
+            (0.93f32).to_le_bytes(),
+            0.6f32.to_le_bytes(),
+            1.0f32.to_le_bytes(),
+            1.0f32.to_le_bytes(),
+            (0.7f32).to_le_bytes(),
+            0.6f32.to_le_bytes(),
+        ].concat());
+
+        let both = crate::options::Options { safezone_min_x: Some(0.5), safezone_min_y: Some(0.4), ..Default::default() };
+        let pb = super::patch_list(&both, &read).unwrap();
+        assert_eq!(pb[1].2, 0.4f32.to_le_bytes().to_vec());
+        assert_eq!(&pb[0].2[0x10..0x18], &[0.5f32.to_le_bytes(), 0.4f32.to_le_bytes()].concat());
     }
 }
 
