@@ -196,6 +196,13 @@ pub fn options() -> Options {
         text = Some(out);
     }
     let mut o = parse(&text.unwrap_or_default());
+    if let Some(v) = larp_own_resolution() {
+        // LarpCity 1.2.4+ exits with "unexpected SDR mode" when its own ultrawide output finds the display mode changed.
+        eprintln!("uw: larp's own resolution is set ({v}): VI-Ultrawide leaves the resolution, HUD and menus to larp. \
+            Set resolution = default in larp's settings.ini to use VI-Ultrawide's instead.");
+        o.res = None;
+        o.auto_res = false;
+    }
     if o.res.is_none() && o.auto_res {
         o.res = screen_size();
         match o.res {
@@ -203,7 +210,44 @@ pub fn options() -> Options {
             None => eprintln!("uw: auto_res: monitor size unknown or out of range; resolution left alone"),
         }
     }
+    if let Some(res) = o.res.filter(|_| larpcity_series_s()) {
+        let fit = fit_1080(res);
+        if fit != res {
+            eprintln!("uw: LarpCity on Series S keeps its window at most 1920x1080, so {}x{} becomes {}x{} (same shape)", res.0, res.1, fit.0, fit.1);
+            o.res = Some(fit);
+        }
+    }
     o
+}
+
+/// LarpCity (its larp.exe has the "unexpected SDR mode" check upstream larp lacks) started with `--console series-s`:
+/// with its resolution at default it caps the swap chain at 1920x1080, which squeezed a wider output into 16:9.
+fn larpcity_series_s() -> bool {
+    std::env::args().any(|a| a.eq_ignore_ascii_case("series-s"))
+        && std::env::current_exe().and_then(std::fs::read).is_ok_and(|b| b.windows(19).any(|w| w == b"unexpected SDR mode"))
+}
+
+/// The largest even size of the same shape inside 1920x1080.
+fn fit_1080((w, h): (u32, u32)) -> (u32, u32) {
+    let k = (1920.0 / w as f64).min(1080.0 / h as f64).min(1.0);
+    let even = |v: u32| ((v as f64 * k / 2.0).round() as u32 * 2);
+    if k < 1.0 { (even(w), even(h)) } else { (w, h) }
+}
+
+/// larp's `resolution` (LARP_RESOLUTION, else `data/7952987A/settings.ini` beside larp's `bin`) when it is set: larp then
+/// patches the display mode itself (ultrawide sizes, `auto`) or sizes its window to it (16:9 sizes, which squeezed our
+/// wider picture into it). None for other hosts and for `default`.
+fn larp_own_resolution() -> Option<String> {
+    let exe = std::env::current_exe().ok()?;
+    let v = std::env::var("LARP_RESOLUTION").ok().or_else(|| {
+        let ini = std::fs::read_to_string(exe.parent()?.parent()?.join("data").join("7952987A").join("settings.ini")).ok()?;
+        value(&ini, "resolution")
+    })?;
+    larp_sets_output(&v).then_some(v)
+}
+
+fn larp_sets_output(v: &str) -> bool {
+    !matches!(v.trim().to_ascii_lowercase().as_str(), "" | "default")
 }
 
 /// The primary monitor's size, if it is inside the range res_x/res_y accept.
@@ -258,6 +302,18 @@ fn parse(text: &str) -> Options {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn fit_1080_keeps_the_shape() {
+        assert_eq!(super::fit_1080((3440, 1440)), (1920, 804));
+        assert_eq!(super::fit_1080((3840, 1080)), (1920, 540));
+        assert_eq!(super::fit_1080((1920, 810)), (1920, 810));
+    }
+    #[test]
+    fn larp_sets_output_unless_default() {
+        for v in ["auto", "3440x1440", "5120x1440", "1920x1080"] { assert!(super::larp_sets_output(v), "{v}"); }
+        for v in ["default", " Default ", ""] { assert!(!super::larp_sets_output(v), "{v}"); }
+    }
+
     use super::*;
 
     #[test]

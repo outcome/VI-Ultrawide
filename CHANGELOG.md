@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.1.10
+
+### Fixed
+- LarpCity (CNF) 1.2.4 and later exited at start with `Error: unexpected SDR mode` (#9, #11, #13, and likely the larp-dilih crash in #15). When larp's own `resolution` (in `data/7952987A/settings.ini`, or `LARP_RESOLUTION`) is set to anything but `default`, larp now sets the output itself: it patches the display mode for 3440x1440, 5120x1440 and 3840x1200 and refuses to start if another mod changed it, and for 16:9 sizes it keeps its window at that size, which squeezed VI-Ultrawide's wider picture back into 16:9 with black bars (#14). VI-Ultrawide now leaves the resolution, HUD and menus alone in that case and says so in the log; set `resolution = default` to use VI-Ultrawide's instead.
+- LarpCity on the Series S profile keeps its window at most 1920x1080 when its resolution is `default`, which boxed a wider output into 16:9 (#10). There, VI-Ultrawide now fits its output inside 1920x1080 with the same shape (3440x1440 becomes 1920x804).
+- PengVIn: Scaleform gradients and highlight bars (pause menu, panels) drew invisible or see-through at 3440x1440 with `disable_upscaling`. Every render target was sent to title memory first whenever the render-target heap grew; that is now done only when the heap hits its 4 GB cap (native 8K), as in PengVIn's built-in ultrawide.
+
 ## v0.1.9
 
 ### Fixed

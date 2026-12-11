@@ -141,6 +141,7 @@ Use [VI-DLL-Loader](https://github.com/outcome/VI-DLL-Loader) when you want to e
 
 - **Executable location:** `target/x86_64-pc-windows-msvc/release/larp.exe` (after `./build.sh`).
 - **Windows:** no overrides needed — launch as usual.
+- **LarpCity 1.2.4+:** leave `resolution = default` in `data\7952987A\settings.ini` to use VI-Ultrawide. If larp's own `resolution` is set (3440x1440, 5120x1440, `auto`, ...), larp does the ultrawide output itself and VI-Ultrawide steps aside (larp's own `hud_placement = centered` keeps the HUD in the middle there). On the Series S profile LarpCity keeps its window at most 1920x1080, so VI-Ultrawide's output is fitted inside that with the same shape.
 - **Linux/Proton (CNF):** start through CNF's launcher, which keeps its own `d3d12`/`dxgi` overrides and adds yours:
   ```sh
   GAME_DIR=/path/to/game WINEDLLOVERRIDES='winmm=n,b' LARP_EXE=/path/to/larp.exe ./launch-linux.sh
@@ -256,7 +257,6 @@ Old ini files gain the new options automatically on the next start; your values 
 
 ## Known issues
 
-- On PengVIn, parts of the UI can draw see-through, for example the pause menu's highlight bar as an outline. With identical settings I saw it both solid and see-through, so it looks like the game's focus state rather than the mod, but it is not fully explained.
 - On screens wider than 16:9, some title cards are stretched horizontally (chapter titles, "Just Like Paradise") and the intro cutscene is stretched.
 - The intro cutscene can jitter on some forks (seen on the 7900XTX fork).
 - Rendering 7680x4320 natively (`disable_upscaling = full`), the lighting below pixel row 4096 (the bottom 224 rows) is not covered by the wide-render lighting fix.

@@ -236,14 +236,18 @@ fn resolution((rx, ry): (u32, u32), (uw, uh): (u32, u32), pool_px: Option<u64>, 
     let mut x_size = u64::from_le_bytes(x_cur[..].try_into().unwrap());
     if let Some(px) = pool_px {
         // Its allocator keeps the size in 32 bits (+0x554f6d3), so stay under 4 GB (8796 MB wrapped to 604 MB).
-        x_size = ((x_size * px / (3840 * 2160) + 0xfffff) & !0xfffff).min(0xfff0_0000);
+        let raw_size = (x_size * px / (3840 * 2160) + 0xfffff) & !0xfffff;
+        x_size = raw_size.min(0xfff0_0000);
         p.push((heap(0x50), x_cur, x_size.to_le_bytes().to_vec()));
         // Even 4 GB is not enough for native 8K (VICTORY_RENDER_SCALE=1). The target allocator (+0x193e1df) can take
         // title memory directly (+0x5f3fcc0) and only falls back to that heap when the call fails; the game picks
-        // that path per resource (flag 0x40, [rsi+0x45] bit 4) and frees by the heap bit it sets (+0x193e274), so
-        // send every target there first.
-        p.push((0x193e1e3, hex("7514"), hex("eb14")));
-        p.push((0x193e202, hex("742c"), hex("9090")));
+        // that path per resource (flag 0x40, [rsi+0x45] bit 4) and frees by the heap bit it sets (+0x193e274).
+        // Only divert every target there when the grown heap actually hits the 4 GB cap — forcing it at 3440x1440
+        // native caused Scaleform UI gradient backgrounds/highlights to render invisible on PengVIn.
+        if raw_size >= 0xfff0_0000 {
+            p.push((0x193e1e3, hex("7514"), hex("eb14")));
+            p.push((0x193e202, hex("742c"), hex("9090")));
+        }
         // The second pool (in 64 KB pages) grows in memory_only: its page array has to move first.
     }
     // Series S (row 0: 1277 MB) runs out at any custom output with the 4K-proportion UI (2560x1080: a 2 MB target, int3
