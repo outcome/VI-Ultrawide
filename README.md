@@ -88,7 +88,7 @@ A drop-in `dxgi.dll` that brings ultrawide and any-resolution support to GTA VI 
 - **Automatic resolution**: runs at your monitor's resolution out of the box (`auto_res`).
 - **Any resolution and aspect**: 640x360 up to 7680x4320, so 16:9, 21:9, 32:9, 16:10, 4:3 and more (`res_x`, `res_y`).
 - **Field of view (FOV) scaling**: 3D and cutscenes use the real aspect, so nothing is stretched. `fov_scale` widens or narrows it.
-- **Proper UI adjustment**: the HUD, minimap, D-pad markers and menus keep their 4K proportions and sit in the right place at any resolution. `hud_scale` makes them smaller or larger.
+- **Proper UI adjustment**: the HUD, minimap, D-pad markers and menus keep their 4K proportions and sit in the right place at any resolution. `hud_scale` makes them smaller or larger, and `safezone_min_x` / `safezone_min_y` widen the in-game Safe Zone sliders (e.g. to pull the HUD toward the center on super-ultrawide).
 - **Native rendering**: optionally turn off upscaling for a sharper picture — the game's built-in upscaler alone, or all game and port upscaling including a fork's FSR 4 patch (`disable_upscaling`).
 - **Borderless fullscreen**: fitted to the monitor with black bars, or stretched (`borderless_fullscreen`, `scale_to_fit`, `stretch_to_fit`).
 
@@ -249,6 +249,7 @@ To uninstall a manual install, delete `dxgi.dll` and `uw-options.ini`. For a loa
 | `stretch_to_fit` | `true` / `false` | stretch the game window to fill the monitor (even if that distorts the aspect ratio), whether smaller or larger than the screen |
 | `fov_scale` | 0.5 - 2 | camera FOV multiplier |
 | `hud_scale` | 0.8 - 2 | HUD and menu size: empty or `1` = 4K proportions, `0.8` = 20% smaller, `2` = twice as large |
+| `safezone_min_x`, `safezone_min_y` | 0.1 - 0.93; independent | lower the in-game Settings -> Display -> Safe Zone slider floor from `0.93` per axis (e.g. `safezone_min_x = 0.5` lets you center the HUD to 16:9 on 32:9, `0.25` on 64:9). Empty keeps the game's `0.93` floor on that axis |
 | `loading_art` | `fit` (default) / `fill` | loading screen artwork on screens that are not 16:9: `fit` shows the whole picture with black bars at the sides, `fill` zooms it to fill the screen as the game does (top and bottom cut off) |
 | `disable_upscaling` | `full` / `game` / `off` (default) | `full` disables all game and port upscaling (FSR, DLSS, including a fork's FSR 4 renderer patch; leaves external mods alone), `game` only the game's own built-in upscaling: sharper, heavier on the GPU. Old `disable_fsr = true` migrates automatically |
 | `ignore_gamever` | `true` / `false` (default) | `true` also patches a game version the mod was not made for (every changed byte is still checked first; nothing is patched if they differ) |
