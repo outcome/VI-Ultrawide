@@ -540,7 +540,13 @@ fn hud_k(o: &Options) -> Option<f64> {
     // 4K proportions (ui_scale), then hud_scale on top: 0.8 = 20% smaller. The UI target
     // can't be wider or taller than 16384 (the largest 2D texture), so very wide screens get a slightly larger UI.
     let k = (ui_scale(rx, ry) / o.hud_scale.unwrap_or(1.0)).min(16384.0 / rx.max(ry) as f64);
-    ((k - 1.0).abs() > 1e-3).then_some(k)
+    if (k - 1.0).abs() > 1e-3 {
+        return Some(k);
+    }
+    // At exactly 4K proportions off 16:9 (e.g. 5120x2160) the unscaled UI drifts the pause map's cursor ring right
+    // instead of scrolling the map (#19); the scaled UI path keeps it centred, so lay it out 1% smaller.
+    // shortcut: 1.01 nudges onto the working path, find what the scaled path sets for the ring if 1x ever matters.
+    (rx * 9 != ry * 16).then_some(1.01)
 }
 
 /// Tiny assembler: bytes at RVA `at`, rel32 to RVAs or to labels resolved by `done`.
@@ -1155,6 +1161,8 @@ mod tests {
         assert!(super::pool_px(&o((7680, 4320), None, false)).is_some());
         assert_eq!(super::hud_k(&o((7680, 1080), Some(0.8), false)), Some(16384.0 / 7680.0), "UI target capped at 16384 wide");
         assert_eq!(super::hud_k(&o((3440, 1440), None, false)), Some(1.5));
+        assert_eq!(super::hud_k(&o((5120, 2160), None, false)), Some(1.01), "4K proportions off 16:9: ring fix (#19)");
+        assert_eq!(super::hud_k(&o((3840, 2160), None, false)), None, "16:9 at 4K: nothing to scale");
         assert_eq!(super::hud_k(&o((1440, 1080), None, false)), Some(3840.0 / 1440.0), "4:3: 3840 wide, not 2160 high");
     }
 

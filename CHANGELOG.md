@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.1.11
+
+### Added
+- `safezone_min_x` / `safezone_min_y` (#16, thanks to Defenex): lower the in-game Settings -> Display -> Safe Zone floor from `0.93` per axis, so the HUD can be pulled in toward the centre on ultrawide and super-ultrawide screens (`safezone_min_x = 0.5` centres it to 16:9 on 32:9). Covers the HUD aspect request in #17. Checked in game on CNF at 3840x1080.
+
+### Fixed
+- At resolutions exactly 2160 tall that are not 16:9 (5120x2160, 5160x2160), the pause map's cursor ring drifted to the right instead of the map scrolling under it (#19). The UI was left unscaled at that height; it is now laid out 1% smaller, which takes the same path as every other ultrawide size and keeps the ring centred.
+
 ## v0.1.10
 
 ### Fixed
