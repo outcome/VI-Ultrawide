@@ -298,3 +298,7 @@ cargo xwin build --release   # on Linux (cargo install cargo-xwin); plain cargo 
 Output: `target/x86_64-pc-windows-msvc/release/dxgi.dll`. The version info needs mingw's `x86_64-w64-mingw32-windres`.
 
 To add a fix: one function in `src/patches.rs`, one key in `src/options.rs`, rebuild, copy the dll.
+
+## License
+
+MIT, see [LICENSE](LICENSE). Use, modify and share it freely.
