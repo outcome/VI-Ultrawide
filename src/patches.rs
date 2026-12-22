@@ -174,7 +174,7 @@ fn safezone_bounds_cave(min_x: f64, min_y: f64) -> (Vec<u8>, usize, usize, usize
         .b("c5f8114650") // vmovups [rsi+0x50], xmm0
         .b("e9").to(SAFEZONE_SLIDER_STORE + 5);
     a.resolve();
-    assert!(a.c.len() <= DEVICE_SLOT - SAFEZONE_CAVE, "past DEVICE_SLOT in .text page tail");
+    assert!(a.c.len() <= SAFE_AREA_CAVE - SAFEZONE_CAVE, "past SAFE_AREA_CAVE in .text page tail");
     let (clamp_x, clamp_y, code) = (a.rva("clamp_x"), a.rva("clamp_y"), a.rva("code"));
     (a.c, clamp_x, clamp_y, code)
 }
@@ -193,6 +193,103 @@ fn safezone_range(min_x: f64, min_y: f64) -> Vec<Patch> {
         clamp(SAFEZONE_CLAMP_X, "c5f82e0d", clamp_x),
         clamp(SAFEZONE_CLAMP_Y, "c5f82e15", clamp_y),
     ]
+}
+
+// Safe-area frames (UISafeZoneBox) and the action picker (#24).
+// Both fwui layout passes (0x5c6160 measure, 0x1f69dd0 arrange) call 0x5c61a0: rdi = frame, xmm8/xmm9 = full width W and
+// height H, safe zone x/y at frame+0x1f0/+0x1f4. It wants the combined margins in xmm1 (horizontal) and xmm0 (vertical),
+// halves them for left/right anchors and subtracts them for stretch. Center still uses W.
+//
+// SFZ_InWorldInputHints holds one overlay container with two permanent layers: the in-world prompts, which need the
+// margins, and the action picker (coffee machine, fridge, store clerk, gas station, trunk), which is placed and clipped in
+// stage coordinates, so any safe-zone margin cuts it off. That frame gets no margins and the prompts layer gets them
+// instead, where the container hands its own size (measure) and rectangle (arrange) to its children. Nothing depends on
+// whether the picker is open, so neither the prompts nor the picker snaps on transitions.
+//
+// Every hook is a `call` or a tail `jmp` into code that never moves rsp: without unwind data Windows takes such code for
+// a leaf, so stacks unwind through it. The changed copy of the size or rectangle, which the container shares between its
+// children, sits in the 32 bytes of argument space above the return address (0x7bd2f0 and 0xb46740 leave it alone).
+const SAFE_AREA: usize = 0x5C6269;
+const CHILD_MEASURE: [usize; 2] = [0x2A2D734, 0x2A2D7E4]; // containers' per-child callbacks: call MEASURE(rcx = child, rdx = size)
+const CHILD_ARRANGE: usize = 0x2A2E4D9; // and the one that ends in jmp ARRANGE(rcx = child, rdx = x, y, width, height)
+const MEASURE: usize = 0x7BD2F0;
+const ARRANGE: usize = 0xB46740;
+const SAFE_AREA_CAVE: usize = 0x5F40E00; // zero-filled .text tail between SAFEZONE_CAVE and DEVICE_SLOT
+// Widget names (exact-case joaat at +0x134; the parent is at +0x70). The last two are only known by their hashes.
+const HINTS_FRAME: u32 = 0x110BB575; // SFZ_InWorldInputHints
+const HINTS_LAYERS: u32 = 0x3C719729; // its only child, the overlay container
+const HINTS_PROMPTS: u32 = 0x70C1A3A0; // the in-world prompts; the picker's layer is 0xA504BC2C
+// The constants 0x5c61a0 itself uses, so the margins come out the same to the bit.
+const ONE: usize = 0x5FC6ED8;
+const HALF: usize = 0x5FC6EDC;
+
+fn safe_area() -> [Patch; 5] {
+    let mut a = Asm { at: SAFE_AREA_CAVE, c: vec![], labels: vec![], fix: vec![] };
+    a.b("c5f857c0").b("c5f828c8")                   // vxorps xmm0, xmm0, xmm0; vmovaps xmm1, xmm0: no margins
+        .b("81bf34010000").d(HINTS_FRAME)           // cmp dword [rdi+0x134], HINTS_FRAME
+        .j("0f84", "ret")
+        .b("4889f8").b("c57829c2").b("c57829cb")    // mov rax, rdi; vmovaps xmm2, xmm8; vmovaps xmm3, xmm9
+        .j("e9", "margins")
+        // rcx = widget, r8 = its (width, height). ZF = it is the prompts layer: margins in xmm1/xmm0, what they leave in xmm2/xmm3.
+        .l("inset")
+        .b("81b934010000").d(HINTS_PROMPTS)         // cmp dword [rcx+0x134], HINTS_PROMPTS
+        .j("0f85", "ret")
+        .b("488b4170")                              // mov rax, [rcx+0x70]
+        .b("4883f801").j("0f82", "ret")             // cmp rax, 1; jb: no parent (and ZF clear)
+        .b("81b834010000").d(HINTS_LAYERS)          // cmp dword [rax+0x134], HINTS_LAYERS
+        .j("0f85", "ret")
+        .b("488b4070")                              // mov rax, [rax+0x70]
+        .b("4883f801").j("0f82", "ret")
+        .b("81b834010000").d(HINTS_FRAME)
+        .j("0f85", "ret")
+        .b("c4c17a1010").b("c4c17a105804")          // vmovss xmm2, [r8]; vmovss xmm3, [r8+4]
+        // rax = frame, xmm2/xmm3 = W/H. Nothing from here to the ret changes the flags.
+        .l("margins").b("c5d857e4")                 // vxorps xmm4, xmm4, xmm4
+        .b("c5fa1005").to(ONE)
+        .b("c5fa5c88f0010000")                      // vsubss xmm1, xmm0, [rax+0x1f0]
+        .b("c5f25fcc")                              // vmaxss xmm1, xmm1, xmm4
+        .b("c5ea59c9")                              // vmulss xmm1, xmm2, xmm1
+        .b("c5fa5c80f4010000")                      // vsubss xmm0, xmm0, [rax+0x1f4]
+        .b("c5fa5fc4").b("c5e259c0")                // vmaxss xmm0, xmm0, xmm4; vmulss xmm0, xmm3, xmm0
+        .b("c5ea5cd1").b("c5e25cd8")                // vsubss xmm2, xmm2, xmm1; vsubss xmm3, xmm3, xmm0
+        .l("ret").b("c3")
+        .l("measure")
+        .b("4989d0").j("e8", "inset")               // mov r8, rdx
+        .j("0f85", "measured")
+        .b("488d542408")                            // lea rdx, [rsp+8]
+        .b("c5fa1112").b("c5fa115a04")              // vmovss [rdx], xmm2; vmovss [rdx+4], xmm3
+        .l("measured").b("e9").to(MEASURE)
+        .l("arrange")
+        .b("4c8d4208").j("e8", "inset")             // lea r8, [rdx+8]
+        .j("0f85", "arranged")
+        .b("c5f2590d").to(HALF)                     // vmulss xmm1, xmm1, [0.5]
+        .b("c5fa5905").to(HALF)                     // vmulss xmm0, xmm0, [0.5]
+        .b("c5f2580a").b("c5fa584204")              // vaddss xmm1, xmm1, [rdx]; vaddss xmm0, xmm0, [rdx+4]
+        .b("488d542408")                            // lea rdx, [rsp+8]
+        .b("c5fa110a").b("c5fa114204")              // vmovss [rdx], xmm1; vmovss [rdx+4], xmm0
+        .b("c5fa115208").b("c5fa115a0c")            // vmovss [rdx+8], xmm2; vmovss [rdx+0xc], xmm3
+        .l("arranged").b("e9").to(ARRANGE);
+    a.resolve();
+    assert!(a.c.len() <= DEVICE_SLOT - SAFE_AREA_CAVE, "past DEVICE_SLOT in .text page tail");
+    let (measure, arrange) = (a.rva("measure"), a.rva("arrange"));
+    let go = |op: u8, at: usize, to: usize| [vec![op], rel(to, at + 5).to_vec()].concat();
+    let old = hex("c5fa5c8ff0010000c5fa5c87f4010000c5ba59c9c5b259c0"); // both margins from xmm0 = 1.0
+    let mut new = go(0xe8, SAFE_AREA, SAFE_AREA_CAVE);
+    new.resize(old.len(), 0x90);
+    [
+        (SAFE_AREA_CAVE, vec![0; a.c.len()], a.c),
+        (SAFE_AREA, old, new),
+        (CHILD_MEASURE[0], go(0xe8, CHILD_MEASURE[0], MEASURE), go(0xe8, CHILD_MEASURE[0], measure)),
+        (CHILD_MEASURE[1], go(0xe8, CHILD_MEASURE[1], MEASURE), go(0xe8, CHILD_MEASURE[1], measure)),
+        (CHILD_ARRANGE, go(0xe9, CHILD_ARRANGE, ARRANGE), go(0xe9, CHILD_ARRANGE, arrange)),
+    ]
+}
+
+/// `safe_area` where the picker gets cut off: past 16:9, and at any aspect once the Safe Zone sliders go below the
+/// game's floor (also when larp sets the resolution itself, which leaves `res` empty).
+fn picker_area(o: &Options) -> Vec<Patch> {
+    let wide = o.res.is_some_and(|(rx, ry)| rx * 9 > ry * 16);
+    if wide || o.safezone_min_x.is_some() || o.safezone_min_y.is_some() { safe_area().into() } else { vec![] }
 }
 
 /// The settings' output size (+0x204/+0x208, from settings.xml, matched against the mode list) handed to the screen
@@ -450,7 +547,7 @@ fn loading_art() -> Vec<Patch> {
 /// Lighting past 4096 render px (tiles.rs), only for a render that wide: the game's D3D12XboxCreateDevice thunk jumps
 /// through a slot holding the mod's function instead of its import.
 const DEVICE_THUNK: usize = 0x5F3FD80;
-const DEVICE_SLOT: usize = 0x5F40FF0; // zero-filled .text tail, after SAFEZONE_CAVE
+const DEVICE_SLOT: usize = 0x5F40FF0; // zero-filled .text tail, after SAFE_AREA_CAVE
 
 fn lighting(o: &Options, native: bool, hook: u64) -> Vec<Patch> {
     let Some((rx, _)) = o.res else { return vec![] };
@@ -1101,8 +1198,11 @@ pub fn memory_patcher(o: Options) {
                 let mut extra = memory_only(&o, hud_at, pages_at);
                 extra.extend(lighting(&o, native, tiles::create_device as *const () as u64));
                 let extra_bad = differing(&extra, &read);
+                let picker = picker_area(&o);
+                let picker_bad = differing(&picker, &read);
                 let list = patch_list(&o, &read).map(|mut l| {
                     if extra_bad.is_empty() { l.extend(extra) } else { eprintln!("uw: game code differs at {}; HUD scale, menu and page pool patches left out", offsets(&extra_bad)) }
+                    if picker_bad.is_empty() { l.extend(picker) } else { eprintln!("uw: game code differs at {}; action picker patch left out", offsets(&picker_bad)) }
                     l
                 });
                 if let Err(b) = &list && !b.is_empty() { bad = b.clone() }
@@ -1376,7 +1476,7 @@ mod output_tests {
     fn output_dump() {
         let (at, old, new) = super::output(7680, 4320);
         assert_eq!((at, old.len(), new.len()), (0x224352b, 61, 61));
-        std::fs::write("/tmp/out_patch.bin", &new).unwrap();
+        std::fs::write(std::env::temp_dir().join("out_patch.bin"), &new).unwrap();
     }
 
     #[test]
@@ -1421,3 +1521,470 @@ mod pool_tests {
     }
 }
 
+#[cfg(test)]
+mod picker_tests {
+    use crate::options::Options;
+
+    #[test]
+    fn the_picker_is_patched_past_16_9_and_with_a_lowered_safe_zone() {
+        for (res, min_x, min_y, patched) in [
+            (None, None, None, false),
+            (Some((1920, 1200)), None, None, false),
+            (Some((2560, 1440)), None, None, false),
+            (Some((3840, 2160)), None, None, false),
+            (Some((2561, 1440)), None, None, true),
+            (Some((3440, 1440)), None, None, true),
+            (Some((5120, 1440)), None, None, true),
+            (Some((5120, 1440)), Some(0.5), None, true),
+            (Some((2560, 1440)), Some(0.5), None, true),
+            (Some((2560, 1440)), None, Some(0.5), true),
+            (None, Some(0.5), None, true), // larp sets the resolution, the sliders are still lowered
+        ] {
+            let o = Options { res, safezone_min_x: min_x, safezone_min_y: min_y, ..Default::default() };
+            let expected = if patched { super::safe_area().to_vec() } else { vec![] };
+            assert_eq!(super::picker_area(&o), expected, "{res:?} {min_x:?} {min_y:?}");
+            assert!(!patched || super::wanted(&o), "the patcher runs");
+        }
+    }
+
+    #[test]
+    fn the_picker_patches_overlap_no_other_patch() {
+        let zeros = |_: usize, n: usize| Some(vec![0; n]);
+        for res in [(2561, 1440), (3440, 1440), (5120, 1440), (5120, 2160), (7680, 1080), (7680, 2160), (11520, 2160)] {
+            for hud_scale in [None, Some(0.8), Some(2.0)] {
+                let o = Options { res: Some(res), hud_scale, safezone_min_x: Some(0.5), safezone_min_y: Some(0.5), ..Default::default() };
+                let ui = ui_size(&o);
+                let mut p = super::resolution(res, (ui.0 as u32, ui.1 as u32), super::pool_px(&o), &zeros).unwrap();
+                p.extend(super::fov(1.2, &zeros).unwrap());
+                p.extend(super::safezone_range(0.5, 0.5));
+                p.extend(super::memory_only(&o, Some(0xB100000), Some(0xB200000)));
+                p.extend(super::lighting(&Options { res: Some((7680, 2160)), ..Default::default() }, true, 1));
+                p.extend(super::picker_area(&o));
+                // the caves in the zero-filled tail: the menu's is only there for a UI larger than the output
+                let tail: Vec<_> = p.iter().filter(|x| (super::FIT_CAVE..0x5F41000).contains(&x.0)).collect();
+                for at in [super::FIT_CAVE, super::SHOWALL_CAVE, super::SAFEZONE_CAVE, super::SAFE_AREA_CAVE, super::DEVICE_SLOT] {
+                    assert!(tail.iter().any(|x| x.0 == at), "{at:#x}");
+                }
+                assert!(tail.iter().all(|x| x.0 + x.2.len() <= 0x5F41000 && x.1.iter().all(|b| *b == 0)));
+                p.sort_by_key(|x| x.0);
+                for w in p.windows(2) {
+                    assert!(w[0].0 + w[0].2.len() <= w[1].0, "{:#x} overlaps {:#x}", w[0].0, w[1].0);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn hints_frame_is_the_hash_of_its_name() {
+        let mut h = 0u32;
+        for b in b"SFZ_InWorldInputHints" {
+            h = h.wrapping_add(*b as u32);
+            h = h.wrapping_add(h << 10);
+            h ^= h >> 6;
+        }
+        h = h.wrapping_add(h << 3);
+        h ^= h >> 11;
+        assert_eq!(h.wrapping_add(h << 15), super::HINTS_FRAME);
+    }
+
+    type Rect = [f32; 4]; // x, y, width, height
+    const PICKER: u32 = 0xA504BC2C;
+    const LAYOUT_RES: [(u32, u32); 8] = [(2560, 1440), (2561, 1440), (3440, 1440), (3840, 1600), (5120, 1440), (5120, 2160), (7680, 2160), (11520, 2160)];
+
+    /// The UI's size, which is the stage the frames are laid out on.
+    fn ui_size(o: &Options) -> (f32, f32) {
+        let ((w, h), k) = (o.res.unwrap(), super::hud_k(o).unwrap_or(1.0));
+        ((w as f64 * k).round() as f32, (h as f64 * k).round() as f32)
+    }
+
+    /// The stage of a resolution at each HUD scale, and every Safe Zone setting on it down to the lowest floor the options
+    /// take (10 %): both axes, then one.
+    fn each_layout(mut f: impl FnMut(f32, f32, f32, f32)) {
+        for res in LAYOUT_RES {
+            for hud_scale in [None, Some(0.8), Some(2.0)] {
+                let (w, h) = ui_size(&Options { res: Some(res), hud_scale, ..Default::default() });
+                for s in (10..=100).map(|s| s as f32 / 100.0) {
+                    for (sx, sy) in [(s, s), (s, 0.95), (0.95, s)] { f(w, h, sx, sy); }
+                }
+            }
+        }
+    }
+
+    /// Where the native safe area belongs, independently of the patches' arithmetic.
+    fn safe_rect(w: f32, h: f32, sx: f32, sy: f32) -> Rect {
+        let (width, height) = (w * sx.min(1.0), h * sy.min(1.0));
+        [(w - width) / 2.0, (h - height) / 2.0, width, height]
+    }
+
+    fn assert_rect(got: Rect, want: Rect, (w, h): (f32, f32), what: &str) {
+        assert!(got.iter().zip(want).all(|(a, b)| (a - b).abs() < 0.01), "{what}: {got:?}, not {want:?}");
+        assert!(got[0] >= 0.0 && got[1] >= 0.0 && got[0] + got[2] <= w && got[1] + got[3] <= h, "{what}: {got:?} leaves {w}x{h}");
+    }
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn VirtualFree(at: *mut std::ffi::c_void, n: usize, kind: u32) -> i32;
+        fn AddVectoredExceptionHandler(first: u32, f: unsafe extern "system" fn(*const [usize; 2]) -> i32) -> *mut std::ffi::c_void;
+        fn RemoveVectoredExceptionHandler(h: *mut std::ffi::c_void) -> u32;
+        fn RtlAddFunctionTable(table: *const std::ffi::c_void, n: u32, base: u64) -> u8;
+        fn RtlDeleteFunctionTable(table: *const std::ffi::c_void) -> u8;
+        fn RtlLookupFunctionEntry(rip: u64, base: *mut u64, history: usize) -> *const std::ffi::c_void;
+        fn RtlVirtualUnwind(kind: u32, base: u64, rip: u64, entry: *const std::ffi::c_void, context: *mut Context, data: *mut usize, frame: *mut u64, pointers: usize) -> usize;
+    }
+
+    /// Memory at the game's RVAs, freed on drop.
+    struct Image(*mut u8);
+    impl Drop for Image {
+        fn drop(&mut self) {
+            unsafe { VirtualFree(self.0.cast(), 0, 0x8000) };
+        }
+    }
+    impl Image {
+        fn reserve(size: usize) -> Self {
+            let at = unsafe { crate::sys::VirtualAlloc(std::ptr::null_mut(), size, 0x2000, 0x40) }.cast::<u8>();
+            assert!(!at.is_null());
+            Image(at)
+        }
+        fn put(&self, at: usize, bytes: &[u8]) {
+            unsafe {
+                assert!(!crate::sys::VirtualAlloc(self.0.add(at).cast(), bytes.len(), 0x1000, 0x40).is_null());
+                std::ptr::copy_nonoverlapping(bytes.as_ptr(), self.0.add(at), bytes.len());
+            }
+        }
+    }
+
+    /// A fwui widget: only the fields the layout reads.
+    #[repr(C, align(16))]
+    struct Widget([u32; 0x100]);
+    impl Widget {
+        fn new(name: u32) -> Box<Self> {
+            let mut w = Box::new(Widget([0; 0x100]));
+            w.0[0x134 / 4] = name;
+            w
+        }
+        fn ptr(&mut self, at: usize, v: usize) {
+            (self.0[at / 4], self.0[at / 4 + 1]) = (v as u32, (v >> 32) as u32);
+        }
+        fn floats<const N: usize>(&self, at: usize) -> [f32; N] {
+            std::array::from_fn(|i| f32::from_bits(self.0[at / 4 + i]))
+        }
+        fn safe_zone(&mut self, x: f32, y: f32) {
+            (self.0[0x1F0 / 4], self.0[0x1F4 / 4]) = (x.to_bits(), y.to_bits());
+        }
+        fn under(mut self: Box<Self>, parent: &Widget) -> Box<Self> {
+            self.ptr(0x70, parent as *const _ as usize);
+            self
+        }
+    }
+
+    /// The safe-area patches between stand-ins for the game code around them, so the hooks run for real: jump targets,
+    /// registers and stack included. MEASURE and ARRANGE only note what they were handed: at +0x98, and at +0xa0.
+    struct Game(Image);
+    impl Game {
+        fn new() -> Self {
+            let g = Image::reserve(super::ONE + 0x1000);
+            for (at, v) in [(super::ONE, 1.0f32), (super::HALF, 0.5)] {
+                g.put(at, &v.to_le_bytes());
+            }
+            for (at, old, new) in super::safe_area() {
+                assert_eq!(old.len(), new.len());
+                g.put(at, &new);
+            }
+            g.put(super::SAFE_AREA + 24, &[0xc3]);
+            g.put(super::MEASURE, &super::hex("c5fb1002c5fb118198000000c3"));
+            g.put(super::ARRANGE, &super::hex("c5f81002c5f81181a0000000c3"));
+            for at in super::CHILD_MEASURE {
+                g.put(at - 4, &super::hex("4883ec28")); // sub rsp, 0x28; the patched call; add rsp, 0x28; ret
+                g.put(at + 5, &super::hex("4883c428c3"));
+            }
+            g.put(super::CHILD_ARRANGE - 9, &super::hex("4889d0488b114889c1")); // the callback's own bytes: rcx = child, rdx = [rcx]
+            Game(g)
+        }
+        /// A frame's content rectangle on a W x H stage, as 0x5c61a0 derives it from the margins.
+        fn frame(&self, f: &Widget, w: f32, h: f32) -> Rect {
+            let (mut mx, mut my) = (f32::NAN, 1f32);
+            unsafe {
+                std::arch::asm!("call {at}", at = in(reg) self.0.0.add(super::SAFE_AREA), in("rdi") f, inout("xmm0") my, inout("xmm1") mx,
+                    in("xmm8") w, in("xmm9") h, out("rax") _, out("xmm2") _, out("xmm3") _, out("xmm4") _);
+            }
+            [mx * 0.5, my * 0.5, w - mx, h - my]
+        }
+        /// What a container of this size and rectangle hands its children, in order: each one's size (the same from both
+        /// measure callbacks) and rectangle. All of them share the container's one buffer, which must stay as it is.
+        fn children(&self, size: [f32; 2], rect: Rect, children: &mut [&mut Widget]) -> Vec<([f32; 2], Rect)> {
+            let (shared_size, shared_rect) = (size, rect);
+            let seen = |v: &[f32]| unsafe { std::ptr::read_volatile(v.as_ptr().cast::<[u32; 2]>()) };
+            children.iter_mut().map(|c| {
+                let c: *mut Widget = *c;
+                let measured = super::CHILD_MEASURE.map(|at| unsafe {
+                    let f: extern "win64" fn(*mut Widget, *const [f32; 2]) = std::mem::transmute(self.0.0.add(at - 4));
+                    f(c, &shared_size);
+                    assert_eq!(seen(&shared_size), size.map(f32::to_bits), "the siblings' size");
+                    (*c).floats::<2>(0x98)
+                });
+                assert_eq!(measured[0], measured[1]);
+                unsafe {
+                    let f: extern "win64" fn(*const *const Rect, *mut Widget) = std::mem::transmute(self.0.0.add(super::CHILD_ARRANGE - 9));
+                    f(&(&shared_rect as *const Rect), c);
+                    assert_eq!([seen(&shared_rect), seen(&shared_rect[2..])].concat(), rect.map(f32::to_bits), "the siblings' rectangle");
+                    (measured[0], (*c).floats::<4>(0xA0))
+                }
+            }).collect()
+        }
+    }
+
+    #[test]
+    fn hints_prompts_keep_the_safe_area_while_the_picker_gets_the_stage() {
+        let g = Game::new();
+        let (mut frame, mut other) = (Widget::new(super::HINTS_FRAME), Widget::new(1));
+        let layers = Widget::new(super::HINTS_LAYERS).under(&frame);
+        // the order must not matter, so the picker's layer is measured and arranged before and after the prompts
+        let mut kids = [PICKER, super::HINTS_PROMPTS, PICKER].map(|n| Widget::new(n).under(&layers));
+        each_layout(|w, h, sx, sy| {
+            let what = format!("{w}x{h} safe zone {sx} {sy}");
+            frame.safe_zone(sx, sy);
+            let stage = [0.0, 0.0, w, h];
+            assert_eq!(g.frame(&frame, w, h), stage, "{what}");
+            let [a, b, c] = &mut kids;
+            let got = g.children([w, h], stage, &mut [a, b, c]);
+            assert_eq!((got[0], got[2]), (([w, h], stage), ([w, h], stage)), "{what}");
+            let (size, rect) = got[1];
+            assert_eq!(size, rect[2..], "{what}: measured for the rectangle it gets");
+            assert_rect(rect, safe_rect(w, h, sx, sy), (w, h), &what);
+            // to the bit where the frame itself would have put it
+            other.safe_zone(sx, sy);
+            assert_eq!(rect, g.frame(&other, w, h), "{what}");
+        });
+        // past either end: nothing left at the middle of the stage, and never more than all of it
+        let (w, h) = (7680.0, 2160.0);
+        for (s, want) in [(0.0, [w / 2.0, h / 2.0, 0.0, 0.0]), (1.2, [0.0, 0.0, w, h]), (16.0, [0.0, 0.0, w, h])] {
+            frame.safe_zone(s, s);
+            let mut prompts = Widget::new(super::HINTS_PROMPTS).under(&layers);
+            assert_eq!(g.children([w, h], [0.0, 0.0, w, h], &mut [&mut prompts]), [([want[2], want[3]], want)], "{s}");
+            assert_eq!(g.frame(&frame, w, h), [0.0, 0.0, w, h], "{s}");
+        }
+    }
+
+    #[test]
+    fn other_frames_keep_their_margins_and_other_containers_their_children() {
+        let g = Game::new();
+        each_layout(|w, h, sx, sy| {
+            for name in [0, 1, super::HINTS_FRAME ^ 1, super::HINTS_LAYERS, super::HINTS_PROMPTS] {
+                let mut frame = Widget::new(name);
+                frame.safe_zone(sx, sy);
+                assert_rect(g.frame(&frame, w, h), safe_rect(w, h, sx, sy), (w, h), &format!("{name:#x} {sx} {sy}"));
+            }
+        });
+        // one name off anywhere on the way up, or no parent at all: the size and rectangle arrive as they were
+        let (f, l, p) = (super::HINTS_FRAME, super::HINTS_LAYERS, super::HINTS_PROMPTS);
+        for (f, l, p) in [(f ^ 1, l, p), (f, l ^ 1, p), (f, l, p ^ 1), (f, l, PICKER), (l, f, p), (p, p, p), (0, 0, 0)] {
+            let mut frame = Widget::new(f);
+            frame.safe_zone(0.9, 0.9);
+            let layers = Widget::new(l).under(&frame);
+            let (mut child, mut orphan) = (Widget::new(p).under(&layers), Widget::new(p));
+            let top = Widget::new(l);
+            let mut no_frame = Widget::new(p).under(&top);
+            let (size, rect) = ([1234.5, 678.25], [12.5, -7.0, 1234.5, 678.25]);
+            assert_eq!(g.children(size, rect, &mut [&mut child, &mut orphan, &mut no_frame]), [(size, rect); 3], "{f:#x} {l:#x} {p:#x}");
+        }
+    }
+
+    /// CONTEXT (x64): EFlags at +0x44, the registers from rax at +0x78, rsp the fifth of them, rip at +0xf8.
+    #[repr(C, align(16))]
+    #[derive(Clone, Copy)]
+    struct Context([u64; 154]);
+    impl Context {
+        fn rip(&self) -> u64 { self.0[0xF8 / 8] }
+        fn rsp(&self) -> u64 { self.0[0x98 / 8] }
+        /// rsp and rip, then what a call has to keep: rbx, rbp, rsi, rdi, r12-r15, xmm6-xmm15.
+        fn kept(&self) -> Vec<u64> {
+            let regs = [0x90, 0xA0, 0xA8, 0xB0, 0xD8, 0xE0, 0xE8, 0xF0].map(|o| self.0[o / 8]);
+            [&[self.rsp(), self.rip()], &regs[..], &self.0[0x200 / 8..0x2A0 / 8]].concat()
+        }
+    }
+
+    /// Runs the game's code one instruction at a time and unwinds the stack at each of them.
+    #[derive(Default)]
+    struct Walk { image: std::ops::Range<u64>, caller: Vec<u64>, steps: usize, in_cave: usize, bad: Vec<u64> }
+    static WALK: std::sync::Mutex<Option<Walk>> = std::sync::Mutex::new(None);
+
+    unsafe extern "system" fn step(info: *const [usize; 2]) -> i32 {
+        unsafe {
+            let [record, context] = *info;
+            let (code, cx) = (*(record as *const u32), &mut *(context as *mut Context));
+            let mut walk = WALK.lock().unwrap();
+            let Some(walk) = walk.as_mut() else { return 0 };
+            if code != 0x80000004 {
+                eprintln!("exception {code:#x} at {:#x}", cx.rip().wrapping_sub(walk.image.start));
+                return 0;
+            }
+            if !walk.image.contains(&cx.rip()) { return -1; } // back in the test: the trap flag stays off
+            *(context as *mut u32).add(0x44 / 4) |= 0x100;
+            let mut at = *cx;
+            at.0[0x30 / 8] &= !0x40; // Context has no CONTEXT_XSTATE tail past 0x4D0
+            for _ in 0..64 {
+                if !walk.image.contains(&at.rip()) { break; }
+                let (mut base, mut data, mut frame) = (0, 0, 0);
+                let entry = RtlLookupFunctionEntry(at.rip(), &mut base, 0);
+                if entry.is_null() { // a leaf: the return address is on top
+                    at.0[0xF8 / 8] = *(at.rsp() as *const u64);
+                    at.0[0x98 / 8] += 8;
+                } else {
+                    RtlVirtualUnwind(0, base, at.rip(), entry, &mut at, &mut data, &mut frame, 0);
+                }
+            }
+            if walk.steps == 0 { walk.caller = at.kept(); }
+            walk.steps += 1;
+            walk.in_cave += (cx.rip() - walk.image.start >= super::SAFE_AREA_CAVE as u64) as usize;
+            if at.kept() != walk.caller { walk.bad.push(cx.rip() - walk.image.start); }
+            -1
+        }
+    }
+
+    /// The game's own layout code from its executable, patched, around a frame built like the live hints frame. Only the
+    /// stage size and the redraw queue are stand-ins.
+    struct RealGame { image: Image, table: usize, size: usize, nodes: Vec<Box<Widget>>, _lists: Vec<Vec<usize>> }
+    impl Drop for RealGame {
+        fn drop(&mut self) {
+            unsafe { RtlDeleteFunctionTable(self.image.0.add(self.table).cast()) };
+        }
+    }
+    impl RealGame {
+        const VTABLES: [usize; 4] = [0x61A16D0, 0x619F590, 0x61A72B0, 0x61A1AC0];
+        fn new(exe: &[u8], patches: &[super::Patch], frame: u32, (w, h): (f32, f32), measure_all: bool) -> Self {
+            let u32_at = |at: usize| u32::from_le_bytes(exe[at..at + 4].try_into().unwrap()) as usize;
+            let pe = u32_at(0x3C);
+            assert_eq!((u32_at(pe + 8) as u32, u32_at(pe + 80) as u32), (super::BUILDS[0].0, super::BUILDS[0].1), "another game build");
+            let (sections, optional) = (u32_at(pe + 6) & 0xffff, u32_at(pe + 20) & 0xffff);
+            let size = u32_at(pe + 80);
+            let image = Image::reserve(size);
+            unsafe { assert!(!crate::sys::VirtualAlloc(image.0.cast(), size, 0x1000, 0x40).is_null()) };
+            for s in (0..sections).map(|i| pe + 24 + optional + 40 * i) {
+                let (at, n, from) = (u32_at(s + 12), u32_at(s + 16), u32_at(s + 20));
+                image.put(at, &exe[from..from + n]);
+            }
+            let dir = |i: usize| (u32_at(pe + 136 + 8 * i), u32_at(pe + 140 + 8 * i));
+            let read = |at: usize, n: usize| unsafe { std::slice::from_raw_parts(image.0.add(at), n) }.to_vec();
+            let (mut at, relocs) = dir(5);
+            let (end, moved) = (at + relocs, (image.0 as u64).wrapping_sub(u32_at(pe + 48) as u64 | (u32_at(pe + 52) as u64) << 32));
+            while at < end {
+                let head = read(at, 8);
+                let (page, n) = (u32::from_le_bytes(head[..4].try_into().unwrap()) as usize, u32::from_le_bytes(head[4..].try_into().unwrap()) as usize);
+                for e in read(at + 8, n - 8).chunks(2).map(|e| u16::from_le_bytes([e[0], e[1]]) as usize).filter(|e| e >> 12 == 10) {
+                    let p = unsafe { image.0.add(page + (e & 0xfff)) }.cast::<u64>();
+                    unsafe { p.write_unaligned(p.read_unaligned().wrapping_add(moved)) };
+                }
+                at += n;
+            }
+            let bad = super::differing(patches, &|at, n| Some(read(at, n)));
+            assert!(bad.is_empty(), "not the expected bytes at {}", super::offsets(&bad));
+            for (at, _, new) in patches { image.put(*at, new); }
+            let (table, n) = dir(3);
+            unsafe { assert_ne!(RtlAddFunctionTable(image.0.add(table).cast(), (n / 12) as u32, image.0 as u64), 0) };
+
+            // the stage: an object whose vtable +0x20 / +0x28 return its width and height
+            let stage = image.0 as usize; // the headers' page: vtable pointer, vtable, code
+            let ptrs: Vec<u8> = [stage + 8, 0, 0, 0, 0, stage + 0x40, stage + 0x48].iter().flat_map(|p| p.to_le_bytes()).collect();
+            image.put(0, &ptrs);
+            for (at, v) in [(0x40, w), (0x48, h)] { image.put(at, &[&[0xb8][..], &(v as u32).to_le_bytes(), &[0xc3]].concat()); }
+            image.put(0x4F21CC0, &[&[0x48, 0xb8][..], &stage.to_le_bytes(), &[0xc3]].concat()); // mov rax, stage; ret
+            image.put(0x76BE50, &[0xc3]); // ARRANGE's last step: queues the widget for drawing, in a manager that is not here
+
+            let mut nodes: Vec<_> = [frame, super::HINTS_LAYERS, super::HINTS_PROMPTS, PICKER].map(Widget::new).into();
+            let at: Vec<usize> = nodes.iter().map(|n| &**n as *const _ as usize).collect();
+            let lists = vec![vec![at[1]], vec![at[2], at[3]]];
+            for (i, n) in nodes.iter_mut().enumerate() {
+                n.ptr(0, image.0 as usize + Self::VTABLES[i]);
+                n.0[0x58 / 4..0x68 / 4].copy_from_slice(&[1, 1, 3, 3]); // sized by the parent, stretched both ways
+                n.0[0x40 / 4..0x48 / 4].fill((-1f32).to_bits()); // no largest size
+                n.0[0x154 / 4] = 0x100; // +0x155: visible
+                n.0[0x148 / 4] = 0xF01; // nothing measured or arranged yet
+                if i > 0 { n.ptr(0x70, at[[0, 0, 1, 1][i]]); }
+                if let Some(l) = lists.get(i) {
+                    n.0[0x16C / 4] = l.len() as u32;
+                    n.ptr(0x170, l.as_ptr() as usize);
+                }
+            }
+            nodes[1].0[0x1B8 / 4] = measure_all as u32; // true: unconditional 0x2A2D710; false: visibility-checked 0x2A2D7B0
+            RealGame { image, table, size, nodes, _lists: lists }
+        }
+        /// SetSafeZone, which stores the values and invalidates what depends on them.
+        fn set_safe_zone(&mut self, x: f32, y: f32) {
+            let set: extern "win64" fn(*mut Widget, f32, f32) = unsafe { std::mem::transmute(self.image.0.add(0x22C2B50)) };
+            set(&mut *self.nodes[0], x, y);
+        }
+        /// One layout of the frame, measure then arrange, as its layer runs it: the rectangles of the frame, the container,
+        /// the prompts and the picker's layer. `walk` also checks that the stack unwinds to here from every instruction.
+        fn layout(&mut self, w: f32, h: f32, walk: bool) -> [Rect; 4] {
+            let (size, rect) = ([w, h], [0.0, 0.0, w, h]);
+            let base = self.image.0 as u64;
+            for (f, arg) in [(super::MEASURE, size.as_ptr()), (super::ARRANGE, rect.as_ptr())] {
+                let (f, frame): (_, *mut Widget) = (unsafe { self.image.0.add(f) }, &mut *self.nodes[0]);
+                if walk {
+                    *WALK.lock().unwrap() = Some(Walk { image: base..base + self.size as u64, ..Default::default() });
+                    unsafe {
+                        let handler = AddVectoredExceptionHandler(1, step);
+                        std::arch::asm!("sub rsp, 0x20", "pushfq", "or dword ptr [rsp], 0x100", "popfq", "call {f}", "add rsp, 0x20",
+                            f = in(reg) f, in("rcx") frame, in("rdx") arg, clobber_abi("win64"));
+                        RemoveVectoredExceptionHandler(handler);
+                    }
+                    let walk = WALK.lock().unwrap().take().unwrap();
+                    println!("{} instructions, {} of them in the cave", walk.steps, walk.in_cave);
+                    assert!(walk.steps > 500 && walk.in_cave > 20);
+                    assert!(walk.bad.is_empty(), "the stack does not unwind at {:x?}", walk.bad);
+                } else {
+                    let f: extern "win64" fn(*mut Widget, *const f32) = unsafe { std::mem::transmute(f) };
+                    f(frame, arg);
+                }
+            }
+            std::array::from_fn(|i| {
+                let ([x, y], [w, h]) = (self.nodes[i].floats(0xA8), self.nodes[i].floats(0xB0));
+                [x, y, w, h]
+            })
+        }
+    }
+
+    #[test]
+    #[ignore = "needs the game: UW_GAME_EXE = path of game_scarlett_master.exe"]
+    fn safe_area_in_the_games_own_layout_code() {
+        let exe = std::fs::read(std::env::var_os("UW_GAME_EXE").expect("UW_GAME_EXE")).unwrap();
+        let picker = super::safe_area();
+        let stages = [(7680.0, 2160.0), (5171.0, 2182.0), (11520.0, 2160.0), (3840.0, 2160.0)];
+        for (i, (w, h)) in stages.into_iter().enumerate() {
+            // with the sliders' floor as the game has it (its setter drops anything below 0.7), then at 0.5
+            for floor in [None, Some(0.5)] {
+                let range = floor.map_or(vec![], |f| super::safezone_range(f, f));
+                let new = |patches: &[super::Patch], frame| RealGame::new(&exe, &[&range[..], patches].concat(), frame, (w, h), i % 2 == 0);
+                let mut g = new(&picker, super::HINTS_FRAME);
+                let (mut other, mut stock) = (new(&picker, super::HINTS_FRAME ^ 1), new(&[], super::HINTS_FRAME));
+                let settings: &[_] = match floor {
+                    None => &[(1.0, 1.0), (0.9, 0.95), (0.7, 0.7), (1.0, 0.8), (1.0, 1.0)],
+                    Some(_) => &[(1.0, 1.0), (0.5, 0.93), (0.5, 0.5), (0.61, 0.5), (1.0, 0.5), (0.69, 0.69), (1.0, 1.0), (0.5, 0.5)],
+                };
+                let stage = [0.0, 0.0, w, h];
+                // the setting moves with nothing but SetSafeZone's own invalidation; the first layout and one update are walked
+                for (n, &(sx, sy)) in settings.iter().enumerate() {
+                    for g in [&mut g, &mut other, &mut stock] { g.set_safe_zone(sx, sy); }
+                    let what = format!("{w}x{h} safe zone {sx} {sy}, floor {floor:?}");
+                    let [frame, layers, prompts, picker] = g.layout(w, h, n < 2);
+                    assert_eq!([frame, layers, picker], [stage; 3], "{what}");
+                    assert_rect(prompts, safe_rect(w, h, sx, sy), (w, h), &what);
+                    assert_eq!(g.layout(w, h, false), [frame, layers, prompts, picker], "{what}: settled at once");
+                    // any other frame insets its container by the same rectangle and leaves the children alone, as unpatched
+                    let whole = [0.0, 0.0, prompts[2], prompts[3]];
+                    let others = other.layout(w, h, n < 2);
+                    assert_eq!(others, [stage, prompts, whole, whole], "{what}");
+                    assert_eq!(stock.layout(w, h, false), others, "{what}: the unpatched game");
+                }
+                // the setter drops what is under the floor and takes anything above it: the last layout, then the whole stage
+                let last = g.layout(w, h, false);
+                for s in [0.0, floor.unwrap_or(0.7) as f32 - 0.01] {
+                    g.set_safe_zone(s, s);
+                    assert_eq!(g.layout(w, h, false), last, "{w}x{h} safe zone {s}, floor {floor:?}");
+                }
+                g.set_safe_zone(1.2, 1.2);
+                assert_eq!(g.layout(w, h, false), [stage; 4], "{w}x{h} safe zone 1.2");
+            }
+        }
+    }
+}
